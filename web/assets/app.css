@@ -38,3 +38,6 @@
 
 
 .chat-list-heading{display:flex;align-items:center;justify-content:space-between;margin:9px 0}.chat-list-heading button{margin:0}.chat-row-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}.chat-row-actions button{margin:0}
+
+
+.local-provider-card{grid-column:1/-1}.provider-actions{display:flex;gap:7px;flex-wrap:wrap;margin:7px 0 12px}.provider-actions button{margin:0}.local-provider-card input,.local-provider-card select{max-width:100%}.local-provider-card .muted-note{line-height:1.55}.local-provider-card .danger-button{border:1px solid #6a3d4a;background:#2c1c25;color:#e5aab5;border-radius:8px;padding:8px 11px;font-size:11px;cursor:pointer}
