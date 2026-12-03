@@ -601,7 +601,7 @@ class LoreWindow(QMainWindow):
         self.context_setting.addItems(["4096","8192"])
         form.addRow("Primary Story Model",self.primary_model)
         form.addRow("Utility Model",self.utility_model)
-        form.addRow("Default Context",self.context)
+        form.addRow("Default Context",self.context_setting)
         layout.addLayout(form)
         save=QPushButton("Save Model Slots")
         save.clicked.connect(self.save_model_settings)
@@ -1190,6 +1190,7 @@ class LoreWindow(QMainWindow):
 
     def load_models(self):
         try:
+            selected_provider=self.provider_list.currentData()
             status=call_api("/api/local-ai/status")
             self.models=status.get("models",[])
             self.model_config=call_api("/api/models/config")
@@ -1204,7 +1205,7 @@ class LoreWindow(QMainWindow):
                 if connected else "No local AI engine is responding. Start Ollama, LM Studio, Jan or another configured server."
             )
             self.runtime.setText("Local API connected · "+str(connected)+" local engine(s) online")
-            self.refresh_local_providers(status)
+            self.refresh_local_providers(status, selected_provider)
             if self.chat is not None:
                 self._fill_model_combo(self.chat_model,self.chat.get("model") or self.model_config.get("primary_model",""))
         except Exception as error:
