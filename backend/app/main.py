@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from . import database
 from .creator_api import router as creator_router, initialize_creator_schema
 from .memory_api import router as memory_router, initialize_memory_schema
+from .chat_api import router as chat_router, initialize_chat_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
 from .services.ollama_service import list_models, stream_chat
 from .services.prompt_builder import build_system_prompt
@@ -35,6 +36,7 @@ app.add_middleware(
 )
 app.include_router(creator_router)
 app.include_router(memory_router)
+app.include_router(chat_router)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT_DIR / "web"
@@ -45,6 +47,7 @@ def on_startup() -> None:
     database.initialize_database()
     initialize_creator_schema()
     initialize_memory_schema()
+    initialize_chat_schema()
 
 
 
@@ -333,18 +336,26 @@ def create_chat(payload: ChatCreate, plot_id: str):
 
 
 @app.get("/api/chats")
-def get_chats():
-    return database.fetch_all(
-        """SELECT chats.*, plots.title AS plot_title FROM chats
-        JOIN plots ON plots.id=chats.plot_id ORDER BY chats.updated_at DESC"""
-    )
+def get_chats(include_archived: bool = False):
+    archive_filter = "" if include_archived else "WHERE COALESCE(chat_metadata.archived, 0)=0"
+    query = """SELECT chats.*, plots.title AS plot_title,
+        COALESCE(chat_metadata.archived, 0) AS archived
+        FROM chats JOIN plots ON plots.id=chats.plot_id
+        LEFT JOIN chat_metadata ON chat_metadata.chat_id=chats.id
+        """ + archive_filter + " ORDER BY chats.updated_at DESC"
+    return database.fetch_all(query)
 
 
 @app.get("/api/chats/{chat_id}/messages")
 def get_messages(chat_id: str):
     if not database.fetch_one("SELECT id FROM chats WHERE id=?", (chat_id,)):
         raise HTTPException(status_code=404, detail="Chat not found")
-    return database.fetch_all("SELECT * FROM messages WHERE chat_id=? ORDER BY created_at, rowid", (chat_id,))
+    return database.fetch_all(
+        """SELECT messages.*, EXISTS(SELECT 1 FROM message_bookmarks
+        WHERE message_bookmarks.message_id=messages.id) AS bookmarked
+        FROM messages WHERE chat_id=? ORDER BY created_at, rowid""",
+        (chat_id,),
+    )
 
 
 @app.post("/api/chats/{chat_id}/messages/stream")
