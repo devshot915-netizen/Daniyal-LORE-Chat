@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import database
 from .creator_api import router as creator_router, initialize_creator_schema
+from .memory_api import router as memory_router, initialize_memory_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
 from .services.ollama_service import list_models, stream_chat
 from .services.prompt_builder import build_system_prompt
@@ -32,6 +33,7 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.include_router(creator_router)
+app.include_router(memory_router)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT_DIR / "web"
@@ -41,6 +43,7 @@ WEB_DIR = ROOT_DIR / "web"
 def on_startup() -> None:
     database.initialize_database()
     initialize_creator_schema()
+    initialize_memory_schema()
 
 
 @app.get("/api/health")
