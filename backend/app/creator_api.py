@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, File, HTTPException, UploadFile
 
 from . import database
 
@@ -46,6 +46,22 @@ def initialize_creator_schema() -> None:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(plot_id, sourcebook_id)
         );
+        CREATE TABLE IF NOT EXISTS media (
+            id TEXT PRIMARY KEY,
+            plot_id TEXT NOT NULL REFERENCES plots(id) ON DELETE CASCADE,
+            owner_type TEXT NOT NULL,
+            owner_id TEXT NOT NULL,
+            relative_path TEXT NOT NULL UNIQUE,
+            original_name TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS episode_images (
+            id TEXT PRIMARY KEY,
+            episode_id TEXT NOT NULL REFERENCES episodes(id) ON DELETE CASCADE,
+            media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL DEFAULT 0
+        );
         """)
         connection.commit()
 
@@ -70,6 +86,97 @@ def require_profile(profile_id: str) -> dict:
         raise HTTPException(status_code=404, detail="Chat Profile not found")
     return item
 
+
+
+
+@router.post("/plots/{plot_id}/media/{owner_type}/{owner_id}", status_code=201)
+async def upload_plot_media(plot_id: str, owner_type: str, owner_id: str, file: UploadFile = File(...)):
+    from pathlib import Path
+    from . import database
+    import uuid
+
+    require_plot(plot_id)
+    if owner_type == "plot":
+        if owner_id != plot_id:
+            raise HTTPException(status_code=400, detail="Plot media owner does not match the Plot")
+    elif owner_type == "character":
+        character = require_character(owner_id)
+        if character["plot_id"] != plot_id:
+            raise HTTPException(status_code=400, detail="Character does not belong to this Plot")
+        image_count = database.fetch_one(
+            "SELECT COUNT(*) AS count FROM character_images WHERE character_id=?",
+            (owner_id,),
+        )["count"]
+        if image_count >= 5:
+            raise HTTPException(status_code=409, detail="A character supports up to five images")
+    elif owner_type == "episode":
+        episode = database.fetch_one("SELECT * FROM episodes WHERE id=?", (owner_id,))
+        if not episode or episode["plot_id"] != plot_id:
+            raise HTTPException(status_code=400, detail="Episode does not belong to this Plot")
+    else:
+        raise HTTPException(status_code=422, detail="Unsupported media owner type")
+
+    filename = Path(file.filename or "image").name
+    extension = Path(filename).suffix.lower()
+    allowed = {
+        ".png": ("image/png", b"\x89PNG\r\n\x1a\n"),
+        ".jpg": ("image/jpeg", b"\xff\xd8\xff"),
+        ".jpeg": ("image/jpeg", b"\xff\xd8\xff"),
+        ".webp": ("image/webp", b"RIFF"),
+        ".gif": ("image/gif", b"GIF8"),
+    }
+    if extension not in allowed:
+        raise HTTPException(status_code=415, detail="Use PNG, JPG, WEBP or GIF images")
+    expected_type, signature = allowed[extension]
+    data = await file.read(15 * 1024 * 1024 + 1)
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image exceeds the 15 MB limit")
+    if len(data) < 8 or not data.startswith(signature):
+        raise HTTPException(status_code=415, detail="The uploaded file does not match a supported image format")
+    if extension == ".webp" and data[8:12] != b"WEBP":
+        raise HTTPException(status_code=415, detail="Invalid WEBP image signature")
+
+    media_id = str(uuid.uuid4())
+    relative_path = Path("plots") / plot_id / owner_type / (media_id + extension)
+    media_root = database.get_data_dir() / "media"
+    destination = media_root / relative_path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(data)
+    content_type = expected_type
+    database.execute(
+        """INSERT INTO media(id, plot_id, owner_type, owner_id, relative_path, original_name, content_type)
+        VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (media_id, plot_id, owner_type, owner_id, relative_path.as_posix(), filename, content_type),
+    )
+    if owner_type == "character":
+        database.execute(
+            "INSERT INTO character_images(id, character_id, file_path, position) VALUES (?, ?, ?, ?)",
+            (media_id, owner_id, relative_path.as_posix(), image_count),
+        )
+    if owner_type == "episode":
+        position = database.fetch_one(
+            "SELECT COUNT(*) AS count FROM episode_images WHERE episode_id=?", (owner_id,)
+        )["count"]
+        database.execute(
+            "INSERT INTO episode_images(id, episode_id, media_id, position) VALUES (?, ?, ?, ?)",
+            (str(uuid.uuid4()), owner_id, media_id, position),
+        )
+    return {
+        "id": media_id,
+        "url": "/local-media/" + relative_path.as_posix(),
+        "relative_path": relative_path.as_posix(),
+        "original_name": filename,
+        "content_type": content_type,
+    }
+
+
+@router.get("/plots/{plot_id}/media")
+def list_plot_media(plot_id: str):
+    require_plot(plot_id)
+    items = database.fetch_all("SELECT * FROM media WHERE plot_id=? ORDER BY created_at DESC", (plot_id,))
+    for item in items:
+        item["url"] = "/local-media/" + item["relative_path"]
+    return items
 
 @router.get("/plots/{plot_id}/sections/{section}")
 def get_plot_section(plot_id: str, section: str):
