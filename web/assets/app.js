@@ -1,7 +1,7 @@
 const state = {
   language: localStorage.getItem("lore-language") || "en",
   plots: [], chats: [], models: [], activeChat: null,
-  activePlot: null, overview: null, sections: {},
+  activePlot: null, overview: null, sections: {}, includeArchivedChats: false,
   selectedCharacter: null, selectedProfile: null, selectedSourcebook: null,
   selectedEntry: null, selectedEpisode: null
 };
@@ -911,22 +911,47 @@ async function startStory() {
 
 async function loadChats() {
   try {
-    state.chats = await request("/api/chats");
+    state.chats = await request("/api/chats?include_archived=" + String(state.includeArchivedChats));
     const list = $("#chat-list");
+    $("#chat-list-mode").textContent = state.includeArchivedChats ? "Active and archived conversations" : "Active conversations";
+    $("#toggle-archived-chats").textContent = state.includeArchivedChats ? "Show active only" : "Show archived";
     if (!state.chats.length) {
-      list.innerHTML = '<div class="empty-state">No conversations yet. Open a Plot from your library to start.</div>';
+      list.innerHTML = '<div class="empty-state">' +
+        (state.includeArchivedChats ? "No conversations are archived." : "No active conversations. Create a Plot to begin.") +
+        '</div>';
       return;
     }
     list.innerHTML = state.chats.map((chat) =>
       '<div class="chat-row"><div><strong>' + escapeHtml(chat.title) + '</strong><small>' +
-      escapeHtml(chat.plot_title) + '</small></div><button class="text-button" data-chat-id="' +
-      escapeHtml(chat.id) + '">Open →</button></div>'
+      escapeHtml(chat.plot_title) + (chat.archived ? ' · Archived' : ' · Active') +
+      '</small></div><div class="chat-row-actions">' +
+      '<button class="text-button" data-chat-id="' + escapeHtml(chat.id) + '">Open →</button>' +
+      (chat.archived
+        ? '<button class="text-button" data-restore-chat="' + escapeHtml(chat.id) + '">Restore</button>'
+        : '<button class="text-button" data-archive-chat="' + escapeHtml(chat.id) + '">Archive</button>') +
+      '</div></div>'
     ).join("");
     list.querySelectorAll("[data-chat-id]").forEach((button) => button.addEventListener("click", async () => {
       state.activeChat = state.chats.find((chat) => chat.id === button.dataset.chatId);
       $("#active-chat-title").textContent = state.activeChat.title;
       await loadMessages(state.activeChat.id);
       showPage("chat");
+    }));
+    $$("[data-archive-chat]").forEach((button) => button.addEventListener("click", async () => {
+      try {
+        await request("/api/chats/" + button.dataset.archiveChat, {
+          method: "PATCH", body: JSON.stringify({ archived: true })
+        });
+        await loadChats();
+      } catch (error) { feedback(error.message); }
+    }));
+    $$("[data-restore-chat]").forEach((button) => button.addEventListener("click", async () => {
+      try {
+        await request("/api/chats/" + button.dataset.restoreChat, {
+          method: "PATCH", body: JSON.stringify({ archived: false })
+        });
+        await loadChats();
+      } catch (error) { feedback(error.message); }
     }));
   } catch (error) {
     $("#chat-list").innerHTML = '<div class="empty-state">' + escapeHtml(error.message) + '</div>';
@@ -1933,6 +1958,10 @@ function bindEvents() {
   $("#plot-form").addEventListener("submit", createPlot);
   $("#profile-form").addEventListener("submit", saveLocalProfile);
   $("#message-form").addEventListener("submit", sendMessage);
+  $("#toggle-archived-chats").addEventListener("click", async () => {
+    state.includeArchivedChats = !state.includeArchivedChats;
+    await loadChats();
+  });
   $("#smart-replies").addEventListener("click", () => generateStorySuggestions("smart_reply"));
   $("#story-choices").addEventListener("click", () => generateStorySuggestions("story_choice"));
   $("#rename-chat").addEventListener("click", () => manageActiveChat("rename"));
