@@ -180,7 +180,7 @@
         <div class="settings-grid"><div class="form-card"><h3>Ollama connection</h3><div id="ollama-details" class="muted-note">Checking local runtime…</div><button class="secondary-button" id="refresh-runtime">Refresh status</button></div><div class="form-card"><h3>Import an existing GGUF</h3><p class="muted-note">Use a model file already on this computer. LORE will not download model weights.</p><label for="gguf-path">Full local GGUF path</label><input id="gguf-path" placeholder="D:\Models\Qwen3-4B.gguf"><label for="gguf-tag">Ollama model tag</label><input id="gguf-tag" value="qwen3-4b-lore" maxlength="49"><button class="secondary-button" id="import-model">Import model</button><p class="feedback" id="import-feedback" role="status"></p></div><div class="form-card"><h3>Privacy</h3><p class="muted-note">The API binds to 127.0.0.1 by default. Plots, messages and memory records are stored in the local application data directory.</p><div class="privacy-line"><span>Cloud APIs</span><strong>Disabled</strong></div><div class="privacy-line"><span>Telemetry</span><strong>Disabled</strong></div></div></div>
       </section>
       <section id="page-chat" class="page chat-page">
-        <div class="chat-header"><button class="text-button" data-go="chats">← Chats</button><div><span class="eyebrow">ACTIVE STORY</span><h2 id="active-chat-title">New Story</h2></div><select id="chat-model" aria-label="Ollama model"><option value="">Select local model</option></select><div class="chat-toolbar"><button class="secondary-button" id="rename-chat" type="button" title="Rename chat">Rename</button><button class="secondary-button" id="export-chat" type="button">Export</button><button class="secondary-button" id="archive-chat" type="button">Archive</button><button class="danger-button" id="delete-chat" type="button">Delete</button><button class="secondary-button" id="toggle-memory" type="button">Memory</button><button class="secondary-button" id="toggle-plugins" type="button">Plugins</button></div></div>
+        <div class="chat-header"><button class="text-button" data-go="chats">← Chats</button><div><span class="eyebrow">ACTIVE STORY</span><h2 id="active-chat-title">New Story</h2></div><select id="chat-model" aria-label="Ollama model"><option value="">Select local model</option></select><div class="chat-toolbar"><button class="secondary-button" id="rename-chat" type="button" title="Rename chat">Rename</button><button class="secondary-button" id="export-chat" type="button">Export</button><button class="secondary-button" id="archive-chat" type="button">Archive</button><button class="danger-button" id="delete-chat" type="button">Delete</button><button class="secondary-button" id="toggle-memory" type="button">Memory</button><button class="secondary-button" id="toggle-plugins" type="button">Plugins</button><button class="secondary-button" id="toggle-visual-novel" type="button">Visual Novel</button></div></div>
         <section id="plugin-runtime-panel" class="plugin-runtime-panel" hidden>
           <div class="memory-panel-heading"><div><span class="eyebrow">OPTIONAL STORY SYSTEMS</span><h3>Story Plugins</h3></div><span id="plugin-runtime-status" class="muted-note">Enabled per Plot</span></div>
           <div id="plugin-runtime-content" class="plugin-runtime-grid">
@@ -205,6 +205,20 @@
             <div class="memory-column"><h4>Rolling Summary</h4><textarea id="chat-summary" rows="5" placeholder="A concise summary of this conversation…"></textarea><button class="secondary-button" id="save-chat-summary" type="button">Save Summary</button></div>
             <div class="memory-column"><h4>Timeline</h4><button class="secondary-button" id="add-timeline-event" type="button">＋ Add Event</button><div id="timeline-list" class="memory-items"></div></div>
           </div>
+        </section>
+        <section id="visual-novel-panel" class="visual-novel-panel" hidden>
+          <div class="vn-toolbar">
+            <label>Background<select id="vn-background"><option value="">No background</option></select></label>
+            <label>Character<select id="vn-character"><option value="">Select character</option></select></label>
+            <button class="secondary-button" id="vn-add-character" type="button">Add Character</button>
+            <button class="secondary-button" id="vn-remove-character" type="button">Clear Character</button>
+          </div>
+          <div id="vn-stage" class="vn-stage">
+            <div class="vn-background-layer" id="vn-background-layer"></div>
+            <div class="vn-character-layer" id="vn-character-layer"></div>
+            <div class="vn-dialogue-panel"><span id="vn-speaker" class="vn-speaker">Narrator</span><p id="vn-dialogue">The scene will appear here after the story begins.</p></div>
+          </div>
+          <div class="vn-footer"><span id="vn-scene-caption" class="muted-note">Visual Novel view uses images imported into this Plot.</span><button class="secondary-button" id="vn-back-to-chat" type="button">Back to Chat</button></div>
         </section>
         <div id="message-list" class="message-list"></div>
         <div id="sourcebook-status" class="sourcebook-status"></div>
