@@ -1052,6 +1052,10 @@ async function streamResponse(response, placeholder) {
       const line = frame.split("\n").find((part) => part.startsWith("data: "));
       if (!line) continue;
       const packet = JSON.parse(line.slice(6));
+      if (packet.reset) {
+        answer = "";
+        placeholder.textContent = "";
+      }
       if (packet.token) {
         answer += packet.token;
         placeholder.textContent = answer;
