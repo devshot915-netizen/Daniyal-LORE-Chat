@@ -1338,6 +1338,408 @@ async function addTimelineEvent() {
   } catch (error) { feedback(error.message); }
 }
 
+
+
+async function loadRuntimePlugins() {
+  if (!state.activeChat) return;
+  const panel = $("#plugin-runtime-panel");
+  panel.hidden = false;
+  const plotId = state.activeChat.plot_id;
+  try {
+    const section = await request("/api/plots/" + plotId + "/sections/plugins");
+    state.runtimePluginConfig = section.data || {};
+    $("[data-runtime-plugin]").forEach((card) => {
+      card.hidden = !state.runtimePluginConfig[card.dataset.runtimePlugin];
+    });
+    $("#plugin-runtime-status").textContent =
+      Object.values(state.runtimePluginConfig).filter(Boolean).length + " enabled Plugin(s) for this Plot";
+    const jobs = [];
+    if (state.runtimePluginConfig.info_box) jobs.push(loadInfoBox());
+    if (state.runtimePluginConfig.quest) jobs.push(loadQuestBoard());
+    if (state.runtimePluginConfig.calendar) jobs.push(loadWorldClock());
+    if (state.runtimePluginConfig.dice) jobs.push(loadDiceHistory());
+    if (state.runtimePluginConfig.texting) jobs.push(loadTextMessages());
+    if (state.runtimePluginConfig.diary) jobs.push(loadDiaryEntries());
+    if (state.runtimePluginConfig.tier_list) jobs.push(loadTierList());
+    if (state.runtimePluginConfig.event_cuts) jobs.push(loadEventCuts());
+    if (state.runtimePluginConfig.endings) jobs.push(loadStoryEndings());
+    await Promise.all(jobs);
+  } catch (error) {
+    $("#plugin-runtime-status").textContent = error.message;
+  }
+}
+
+async function loadInfoBox() {
+  const plotId = state.activeChat.plot_id;
+  const [settings, scene] = await Promise.all([
+    request("/api/plots/" + plotId + "/info-box-settings"),
+    request("/api/chats/" + state.activeChat.id + "/scene-state")
+  ]);
+  state.infoBoxFields = settings.fields || {};
+  state.sceneState = scene.state || {};
+  const labels = {
+    date: "Date", time: "Time", location: "Location", weather: "Weather",
+    current_scene: "Current Scene", mood: "Mood", condition: "Condition",
+    outfit: "Outfit", pose: "Pose", current_goal: "Current Goal",
+    relationship: "Relationship", inner_thoughts: "Inner Thoughts", inventory: "Inventory"
+  };
+  $("#info-box-fields").innerHTML = Object.entries(labels).filter(([key]) => state.infoBoxFields[key]).map(([key, label]) =>
+    '<label>' + label + '<input data-info-field="' + key + '" value="' +
+    escapeHtml(state.sceneState[key] || "") + '"></label>'
+  ).join("");
+  if (!$("#info-box-fields").children.length) {
+    $("#info-box-fields").innerHTML = '<div class="runtime-empty">No Info Box fields are enabled. Configure field visibility in the Plot Creator.</div>';
+  }
+}
+
+async function saveInfoBox() {
+  const stateData = { ...(state.sceneState || {}) };
+  $("[data-info-field]").forEach((input) => { stateData[input.dataset.infoField] = input.value; });
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/scene-state", {
+      method: "PUT", body: JSON.stringify(stateData)
+    });
+    state.sceneState = stateData;
+    $("#plugin-runtime-status").textContent = "Info Box state saved.";
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function loadQuestBoard() {
+  const [quests, suggestions] = await Promise.all([
+    request("/api/chats/" + state.activeChat.id + "/quests"),
+    request("/api/chats/" + state.activeChat.id + "/quest-suggestions")
+  ]);
+  $("#quest-list").innerHTML = quests.length ? quests.map((quest) =>
+    '<article class="runtime-item"><strong>' + escapeHtml(quest.title) + '</strong><p>' +
+    escapeHtml(quest.objective || quest.description) + '</p><small>' + escapeHtml(quest.status) +
+    ' · ' + quest.progress + '/' + quest.progress_max + '</small><div class="runtime-item-actions">' +
+    '<button data-quest-status="' + quest.id + '" data-status="Active">Activate</button>' +
+    '<button data-quest-status="' + quest.id + '" data-status="Completed">Complete</button>' +
+    '<button class="danger-button" data-quest-delete="' + quest.id + '">Delete</button></div></article>'
+  ).join("") : '<div class="runtime-empty">No quests have been added to this story.</div>';
+  $("#quest-suggestions").innerHTML = suggestions.length ? suggestions.map((item) =>
+    '<article class="runtime-item"><strong>AI Suggestion · ' + escapeHtml(item.candidate.title || "Quest") +
+    '</strong><p>' + escapeHtml(item.candidate.objective || item.candidate.description || "") +
+    '</p><div class="runtime-item-actions"><button data-quest-approve="' + item.id + '">Approve Quest</button>' +
+    '<button class="danger-button" data-quest-reject="' + item.id + '">Dismiss</button></div></article>'
+  ).join("") : "";
+  $("[data-quest-status]").forEach((button) => button.addEventListener("click", async () => {
+    const quest = quests.find((item) => item.id === button.dataset.questStatus);
+    if (!quest) return;
+    try {
+      await request("/api/quests/" + quest.id, {
+        method: "PUT",
+        body: JSON.stringify({ status: button.dataset.status, progress: quest.progress })
+      });
+      await loadQuestBoard();
+    } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  }));
+  $("[data-quest-delete]").forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm("Delete this quest?")) return;
+    try {
+      await request("/api/quests/" + button.dataset.questDelete, { method: "DELETE" });
+      await loadQuestBoard();
+    } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  }));
+  $("[data-quest-approve]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/quest-suggestions/" + button.dataset.questApprove + "/approve", { method: "POST" });
+      await loadQuestBoard();
+    } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  }));
+  $("[data-quest-reject]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/quest-suggestions/" + button.dataset.questReject, { method: "DELETE" });
+      await loadQuestBoard();
+    } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  }));
+}
+
+async function addQuestManually() {
+  const title = prompt("Quest title:");
+  if (!title?.trim()) return;
+  const objective = prompt("Quest objective:") || "";
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/quests", {
+      method: "POST",
+      body: JSON.stringify({ title: title.trim(), objective, status: "Available", progress: 0, progress_max: 1 })
+    });
+    await loadQuestBoard();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function suggestQuestWithAI() {
+  const button = $("#suggest-quest");
+  button.disabled = true;
+  try {
+    const result = await request("/api/chats/" + state.activeChat.id + "/quests/suggest", {
+      method: "POST", body: JSON.stringify({ model: $("#chat-model").value })
+    });
+    if (result.suggestion === null) {
+      $("#plugin-runtime-status").textContent = result.message;
+    } else {
+      await loadQuestBoard();
+    }
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  finally { button.disabled = false; }
+}
+
+async function loadWorldClock() {
+  const result = await request("/api/chats/" + state.activeChat.id + "/world-clock");
+  const clock = result.clock || {};
+  $("#clock-year").value = clock.year || 1;
+  $("#clock-month").value = clock.month || 1;
+  $("#clock-day").value = clock.day || 1;
+  $("#clock-weekday").value = clock.weekday || "Monday";
+  $("#clock-time").value = clock.time || "09:00";
+  $("#clock-name").value = clock.calendar_name || "World Calendar";
+}
+
+async function saveWorldClock() {
+  try {
+    const clock = {
+      year: Number($("#clock-year").value), month: Number($("#clock-month").value),
+      day: Number($("#clock-day").value), weekday: $("#clock-weekday").value,
+      time: $("#clock-time").value, calendar_name: $("#clock-name").value
+    };
+    await request("/api/chats/" + state.activeChat.id + "/world-clock", {
+      method: "PUT", body: JSON.stringify(clock)
+    });
+    $("#clock-feedback").textContent = "In-world date and time saved.";
+  } catch (error) { $("#clock-feedback").textContent = error.message; }
+}
+
+async function advanceWorldClock() {
+  const minutes = Number($("#clock-advance-minutes").value);
+  const reason = prompt("Why does in-world time advance? (Required)");
+  if (!reason?.trim()) return;
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/world-clock/advance", {
+      method: "POST", body: JSON.stringify({ minutes, reason: reason.trim() })
+    });
+    await loadWorldClock();
+    $("#clock-feedback").textContent = "Time advanced because: " + reason.trim();
+  } catch (error) { $("#clock-feedback").textContent = error.message; }
+}
+
+async function loadDiceHistory() {
+  const history = await request("/api/chats/" + state.activeChat.id + "/dice/history");
+  $("#dice-history").innerHTML = history.map((roll) =>
+    '<article class="runtime-item"><strong>D20: ' + roll.natural_roll + ' + ' + roll.bonus +
+    ' = ' + roll.total + ' · ' + escapeHtml(roll.outcome) + '</strong><small>Target ' +
+    roll.threshold + ' · ' + escapeHtml(roll.reason || "Story check") + '</small></article>'
+  ).join("") || '<div class="runtime-empty">No dice rolls yet.</div>';
+}
+
+async function rollD20() {
+  const button = $("#roll-d20");
+  button.disabled = true;
+  try {
+    const result = await request("/api/chats/" + state.activeChat.id + "/dice/d20", {
+      method: "POST",
+      body: JSON.stringify({
+        bonus: Number($("#dice-bonus").value),
+        threshold: Number($("#dice-threshold").value),
+        reason: $("#dice-reason").value
+      })
+    });
+    $("#dice-result").innerHTML = '<strong>' + result.natural_roll + '</strong>' +
+      escapeHtml(result.outcome) + ' · Total ' + result.total;
+    await loadDiceHistory();
+  } catch (error) { $("#dice-result").textContent = error.message; }
+  finally { button.disabled = false; }
+}
+
+async function loadPluginCharacters() {
+  const characters = await request("/api/plots/" + state.activeChat.plot_id + "/characters");
+  const options = characters.map((item) =>
+    '<option value="' + escapeHtml(item.id) + '">' + escapeHtml(item.name) + '</option>'
+  ).join("");
+  ["text-from", "text-to", "diary-character", "tier-character"].forEach((id) => {
+    $("#" + id).innerHTML = options || '<option value="">No characters</option>';
+  });
+  $("#text-from").insertAdjacentHTML("afterbegin", '<option value="">Select character</option>');
+  $("#text-to").insertAdjacentHTML("afterbegin", '<option value="">Select recipient</option>');
+  $("#diary-character").insertAdjacentHTML("afterbegin", '<option value="">Select character</option>');
+  $("#tier-character").insertAdjacentHTML("afterbegin", '<option value="">Select character</option>');
+}
+
+async function loadTextMessages() {
+  const items = await request("/api/chats/" + state.activeChat.id + "/texts");
+  $("#text-message-list").innerHTML = items.map((item) =>
+    '<article class="runtime-item"><strong>' +
+    escapeHtml(item.sender_type === "player" ? "You" : (item.from_character_name || "Character")) +
+    ' → ' + escapeHtml(item.to_character_name || "Character") +
+    '</strong><p>' + escapeHtml(item.content) + '</p><small>' +
+    (item.is_read ? "Read" : "Unread") + '</small></article>'
+  ).join("") || '<div class="runtime-empty">No fictional messages yet.</div>';
+}
+
+async function sendInWorldText() {
+  const senderType = $("#text-sender-type").value;
+  const from = $("#text-from").value || null;
+  const to = $("#text-to").value;
+  const text = $("#text-content").value.trim();
+  if (!to || !text) return $("#plugin-runtime-status").textContent = "Choose a recipient and enter a message.";
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/texts", {
+      method: "POST",
+      body: JSON.stringify({
+        sender_type: senderType, from_character_id: senderType === "character" ? from : null,
+        to_character_id: to, content: text
+      })
+    });
+    $("#text-content").value = "";
+    await loadTextMessages();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function loadDiaryEntries() {
+  const items = await request("/api/chats/" + state.activeChat.id + "/diary");
+  $("#diary-list").innerHTML = items.map((entry) =>
+    '<article class="runtime-item"><strong>' + escapeHtml(entry.character_name) + ': ' +
+    escapeHtml(entry.title) + '</strong><p>' + escapeHtml(entry.content) + '</p><small>' +
+    escapeHtml(entry.status) + ' · Private</small>' +
+    (entry.status === "draft" ? '<div class="runtime-item-actions"><button data-diary-approve="' + entry.id + '">Approve</button><button class="danger-button" data-diary-reject="' + entry.id + '">Discard</button></div>' : '') +
+    '</article>'
+  ).join("") || '<div class="runtime-empty">No diary entries yet.</div>';
+  $("[data-diary-approve]").forEach((button) => button.addEventListener("click", () => updateDiaryStatus(button.dataset.diaryApprove, "approved")));
+  $("[data-diary-reject]").forEach((button) => button.addEventListener("click", () => updateDiaryStatus(button.dataset.diaryReject, "rejected")));
+}
+
+async function updateDiaryStatus(id, status) {
+  try {
+    await request("/api/diary/" + id, { method: "PUT", body: JSON.stringify({ status }) });
+    await loadDiaryEntries();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function generateDiary() {
+  const characterId = $("#diary-character").value;
+  if (!characterId) return $("#plugin-runtime-status").textContent = "Choose a character first.";
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/diary/generate", {
+      method: "POST",
+      body: JSON.stringify({ character_id: characterId, model: $("#chat-model").value })
+    });
+    await loadDiaryEntries();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function loadTierList() {
+  const tier = await request("/api/plots/" + state.activeChat.plot_id + "/tier-list");
+  state.tierList = tier;
+  $("#tier-title").value = tier.title || "Character Rankings";
+  $("#tier-levels").value = (tier.levels || ["S", "A", "B", "C", "D"]).join(", ");
+  $("#tier-promotion").value = tier.promotion_rules || "";
+  $("#tier-demotion").value = tier.demotion_rules || "";
+  $("#tier-assignment").innerHTML = (tier.levels || []).map((name) =>
+    '<option>' + escapeHtml(name) + '</option>'
+  ).join("");
+  $("#tier-list-display").innerHTML = (tier.assignments || []).map((item) =>
+    '<article class="runtime-item"><strong>' + escapeHtml(item.tier_name) + ' · ' +
+    escapeHtml(item.character_name) + '</strong><small>' + escapeHtml(item.reason || "Manual assignment") + '</small></article>'
+  ).join("") || '<div class="runtime-empty">No characters are ranked yet.</div>';
+}
+
+async function saveTierList() {
+  try {
+    const levels = $("#tier-levels").value.split(",").map((value) => value.trim()).filter(Boolean);
+    if (levels.length > 5) throw new Error("A Tier List supports up to five tiers.");
+    await request("/api/plots/" + state.activeChat.plot_id + "/tier-list", {
+      method: "PUT",
+      body: JSON.stringify({
+        title: $("#tier-title").value, levels,
+        promotion_rules: $("#tier-promotion").value, demotion_rules: $("#tier-demotion").value
+      })
+    });
+    await loadTierList();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function assignCharacterTier() {
+  const character = $("#tier-character").value;
+  if (!character) return;
+  try {
+    await request("/api/plots/" + state.activeChat.plot_id + "/tier-list/assignments/" + character, {
+      method: "PUT",
+      body: JSON.stringify({ tier_name: $("#tier-assignment").value, reason: "Manual ranking" })
+    });
+    await loadTierList();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function loadEventCuts() {
+  const items = await request("/api/plots/" + state.activeChat.plot_id + "/event-cuts");
+  $("#event-cut-gallery").innerHTML = items.map((item) =>
+    '<article class="runtime-item event-cut-item"><img src="' + escapeHtml(item.image_url) +
+    '" alt="' + escapeHtml(item.title) + '"><strong>' + escapeHtml(item.title) +
+    '</strong><p>' + escapeHtml(item.trigger_text) + '</p><small>' +
+    (item.unlocked ? "Unlocked" : "Locked") + '</small>' +
+    (!item.unlocked ? '<button data-event-cut-unlock="' + item.id + '">Unlock</button>' : '') +
+    '</article>'
+  ).join("") || '<div class="runtime-empty">No Event Cuts have been registered.</div>';
+  $("[data-event-cut-unlock]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/event-cuts/" + button.dataset.eventCutUnlock + "/unlock", { method: "POST" });
+      await loadEventCuts();
+    } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  }));
+}
+
+async function createEventCut() {
+  const title = $("#event-cut-title").value.trim();
+  const trigger = $("#event-cut-trigger").value.trim();
+  const file = $("#event-cut-image").files[0];
+  if (!title || !trigger || !file) return $("#plugin-runtime-status").textContent = "Enter a title, trigger and select an image.";
+  try {
+    const media = await uploadMedia("plot", state.activeChat.plot_id, file);
+    await request("/api/plots/" + state.activeChat.plot_id + "/event-cuts", {
+      method: "POST",
+      body: JSON.stringify({
+        title, trigger, description: $("#event-cut-description").value,
+        media_id: media.id
+      })
+    });
+    $("#event-cut-title").value = "";
+    $("#event-cut-trigger").value = "";
+    $("#event-cut-description").value = "";
+    $("#event-cut-image").value = "";
+    await loadEventCuts();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+}
+
+async function loadStoryEndings() {
+  const items = await request("/api/chats/" + state.activeChat.id + "/endings");
+  $("#ending-list").innerHTML = items.map((ending) =>
+    '<article class="runtime-item"><strong>' + escapeHtml(ending.title) + ' · ' +
+    escapeHtml(ending.status) + '</strong><p>' + escapeHtml(ending.content) + '</p>' +
+    (ending.epilogue ? '<small>Epilogue: ' + escapeHtml(ending.epilogue) + '</small>' : '') +
+    (ending.status === "suggested" ? '<div class="runtime-item-actions"><button data-ending-decision="accept" data-ending-id="' + ending.id + '">Accept</button><button data-ending-decision="continue" data-ending-id="' + ending.id + '">Continue Story</button><button class="danger-button" data-ending-decision="reject" data-ending-id="' + ending.id + '">Reject</button></div>' : '') +
+    '</article>'
+  ).join("") || '<div class="runtime-empty">No ending suggestions.</div>';
+  $("[data-ending-id]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/endings/" + button.dataset.endingId + "/review", {
+        method: "POST", body: JSON.stringify({ decision: button.dataset.endingDecision })
+      });
+      await loadStoryEndings();
+    } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  }));
+}
+
+async function suggestEnding() {
+  const button = $("#suggest-ending");
+  button.disabled = true;
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/endings/suggest", {
+      method: "POST", body: JSON.stringify({ model: $("#chat-model").value })
+    });
+    await loadStoryEndings();
+  } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
+  finally { button.disabled = false; }
+}
+
 function bindEvents() {
   $$("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.go)));
@@ -1356,6 +1758,28 @@ function bindEvents() {
     $("#memory-panel").hidden = !$("#memory-panel").hidden;
     if (!$("#memory-panel").hidden) await loadMemoryPanel();
   });
+  $("#toggle-plugins").addEventListener("click", async () => {
+    $("#plugin-runtime-panel").hidden = !$("#plugin-runtime-panel").hidden;
+    if (!$("#plugin-runtime-panel").hidden) {
+      await loadRuntimePlugins();
+      await loadPluginCharacters();
+    }
+  });
+  $("#save-info-box").addEventListener("click", saveInfoBox);
+  $("#add-quest").addEventListener("click", addQuestManually);
+  $("#suggest-quest").addEventListener("click", suggestQuestWithAI);
+  $("#save-clock").addEventListener("click", saveWorldClock);
+  $("#advance-clock").addEventListener("click", advanceWorldClock);
+  $("#roll-d20").addEventListener("click", rollD20);
+  $("#send-text-message").addEventListener("click", sendInWorldText);
+  $("#text-sender-type").addEventListener("change", () => {
+    $("#text-from").disabled = $("#text-sender-type").value === "player";
+  });
+  $("#generate-diary").addEventListener("click", generateDiary);
+  $("#save-tier-list").addEventListener("click", saveTierList);
+  $("#assign-tier").addEventListener("click", assignCharacterTier);
+  $("#create-event-cut").addEventListener("click", createEventCut);
+  $("#suggest-ending").addEventListener("click", suggestEnding);
   $("#add-memory").addEventListener("click", addManualMemory);
   $("#extract-memories").addEventListener("click", extractMemories);
   $("#save-chat-summary").addEventListener("click", saveChatSummary);
