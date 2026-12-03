@@ -1,0 +1,87 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "backend/**"
+      - "web/**"
+      - "requirements.txt"
+      - "lore_launcher.py"
+      - "packaging/**"
+      - ".github/workflows/windows-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install application and packaging dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Build standalone application directory
+        run: >
+          python -m PyInstaller --noconfirm --clean --onedir --windowed
+          --name LOREChat
+          --collect-all PySide6
+          --collect-all shiboken6
+          --collect-all uvicorn
+          --collect-all fastapi
+          --collect-all starlette
+          --collect-all httpx
+          --collect-all multipart
+          --collect-submodules backend
+          --hidden-import desktop.main
+          --add-data "web;web"
+          lore_launcher.py
+
+      - name: Verify the bundled application starts
+        shell: pwsh
+        run: |
+          if (!(Test-Path "dist/LOREChat/LOREChat.exe")) {
+            throw "The packaged LOREChat.exe was not created."
+          }
+          if (!(Test-Path "dist/LOREChat/_internal/web/index.html")) {
+            throw "The browser UI was not bundled."
+          }
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          }
+          if (!(Test-Path $iscc)) {
+            throw "Inno Setup compiler was not found."
+          }
+          & $iscc "packaging/LOREChat.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LOREChat-Windows-Installer
+          path: installer-output/LOREChat-Setup-0.2.0-x64.exe
+          if-no-files-found: error
+          retention-days: 30
