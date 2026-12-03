@@ -22,6 +22,7 @@ from .memory_api import router as memory_router, initialize_memory_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
 from .services.ollama_service import list_models, stream_chat
 from .services.prompt_builder import build_system_prompt
+from .services.memory_service import retrieve_relevant_memories
 from .services.sourcebook import retrieve_entries
 
 app = FastAPI(title="LORE Chat Local API", version="0.2.0")
@@ -370,8 +371,36 @@ async def send_message(chat_id: str, payload: UserMessageCreate):
     plugins = json.loads(plugins_row["data_json"]) if plugins_row else {}
     setup = json.loads(setup_row["data_json"]) if setup_row else {}
 
+    memory_rows = database.fetch_all(
+        """SELECT * FROM memories WHERE plot_id=?
+        AND (chat_id=? OR chat_id IS NULL)
+        AND (chat_profile_id=? OR chat_profile_id IS NULL)
+        ORDER BY pinned DESC, priority DESC, created_at DESC""",
+        (chat["plot_id"], chat_id, chat["chat_profile_id"]),
+    )
+    memories = retrieve_relevant_memories(memory_rows, recent_context, limit=8)
+    summary_row = database.fetch_one(
+        "SELECT content FROM conversation_summaries WHERE chat_id=?",
+        (chat_id,),
+    )
+    scene_row = database.fetch_one(
+        "SELECT state_json FROM scene_states WHERE chat_id=?",
+        (chat_id,),
+    )
+    scene_state = json.loads(scene_row["state_json"]) if scene_row else {}
+    relationships = database.fetch_all(
+        """SELECT r.*, a.name AS character_a_name, b.name AS character_b_name
+        FROM character_relationships r
+        JOIN characters a ON a.id=r.character_a_id
+        JOIN characters b ON b.id=r.character_b_id
+        WHERE r.plot_id=? AND (r.chat_id=? OR r.chat_id IS NULL)""",
+        (chat["plot_id"], chat_id),
+    )
+
     system_prompt = build_system_prompt(
-        plot, characters, player, episode, activated, style=style, plugins=plugins
+        plot, characters, player, episode, activated, style=style, plugins=plugins,
+        memories=memories, summary=summary_row["content"] if summary_row else "",
+        scene_state=scene_state, relationships=relationships
     )
     model_messages = [{"role": "system", "content": system_prompt}] + [
         {"role": item["role"], "content": item["content"]} for item in history
