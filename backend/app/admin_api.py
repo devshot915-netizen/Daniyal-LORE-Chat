@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import re
 import secrets
+import shutil
+import tempfile
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, UploadFile
 
 from . import database
 
@@ -153,3 +158,44 @@ def change_admin_password(payload: dict = Body(...), session: dict = Depends(req
     )
     database.execute("DELETE FROM admin_sessions")
     return {"success": True, "relogin_required": True}
+
+
+@router.post("/models/import-upload")
+async def import_gguf_from_browser(
+    model_tag: str = Form(...),
+    file: UploadFile = File(...),
+    session: dict = Depends(require_admin),
+):
+    filename = Path(file.filename or "").name
+    if Path(filename).suffix.casefold() not in {".gguf", ".ggml"}:
+        raise HTTPException(status_code=415, detail="Choose a GGUF or GGML model file")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,48}", model_tag.strip()):
+        raise HTTPException(status_code=422, detail="Model tag must use 2–49 letters, numbers, dots, underscores or hyphens")
+
+    data_dir = database.get_data_dir()
+    upload_dir = Path(tempfile.mkdtemp(prefix=".lore_model_upload_", dir=str(data_dir)))
+    uploaded_path = upload_dir / ("model" + Path(filename).suffix.lower())
+    total = 0
+    maximum_bytes = 12 * 1024 * 1024 * 1024
+    try:
+        with uploaded_path.open("wb") as target:
+            while True:
+                chunk = await file.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > maximum_bytes:
+                    raise HTTPException(status_code=413, detail="The model file exceeds the 12 GB upload limit")
+                await asyncio.to_thread(target.write, chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="The selected model file is empty")
+
+        from .main import import_ollama_model
+        result = await import_ollama_model({
+            "gguf_path": str(uploaded_path),
+            "model_tag": model_tag.strip(),
+        })
+        return result
+    finally:
+        await file.close()
+        shutil.rmtree(upload_dir, ignore_errors=True)
