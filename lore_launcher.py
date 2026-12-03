@@ -34,6 +34,15 @@ def _port_open() -> bool:
 
 
 def _run_backend() -> int:
+    from backend.app.database import get_data_dir
+
+    if sys.stdout is None or sys.stderr is None:
+        log_stream = (get_data_dir() / "backend.log").open(
+            "a", encoding="utf-8", buffering=1
+        )
+        sys.stdout = log_stream
+        sys.stderr = log_stream
+
     import uvicorn
     from backend.app.main import app
 
