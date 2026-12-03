@@ -520,9 +520,18 @@ class LoreWindow(QMainWindow):
         row.addWidget(QLabel("Model"))
         row.addWidget(self.chat_model)
         layout.addLayout(row)
+        chat_content=QHBoxLayout()
         self.chat_log=QPlainTextEdit()
         self.chat_log.setReadOnly(True)
-        layout.addWidget(self.chat_log,1)
+        chat_content.addWidget(self.chat_log,4)
+        roster_column=QVBoxLayout()
+        roster_column.addWidget(QLabel("Character Profiles"))
+        self.chat_roster=QListWidget()
+        self.chat_roster.setMaximumWidth(285)
+        self.chat_roster.setToolTip("NPC profiles registered in this Plot. The active speaker is highlighted.")
+        roster_column.addWidget(self.chat_roster,1)
+        chat_content.addLayout(roster_column,1)
+        layout.addLayout(chat_content,1)
         self.chat_status=QLabel("Ready")
         self.chat_status.setObjectName("muted")
         layout.addWidget(self.chat_status)
@@ -1129,6 +1138,43 @@ class LoreWindow(QMainWindow):
             items = items[:-1]
         self.chat_log.setPlainText("\n\n".join(f"[{x['role'].upper()}]\n{x['content']}" for x in items))
         self.chat_log.moveCursor(QTextCursor.MoveOperation.End)
+        latest = next((item["content"] for item in reversed(items) if item["role"] == "assistant"), "")
+        self.refresh_chat_roster(latest)
+
+    def refresh_chat_roster(self, latest_assistant=""):
+        self.chat_roster.clear()
+        if not self.chat:
+            return
+        try:
+            overview=call_api("/api/plots/"+self.chat["plot_id"]+"/creator-overview")
+            active=set()
+            for line in latest_assistant.splitlines():
+                line=line.strip()
+                if line.startswith("@") and ":" in line:
+                    name=line[1:line.index(":")].strip()
+                    if name:
+                        active.add(name.casefold())
+            for character in overview.get("characters",[]):
+                name=character.get("name","Unnamed")
+                details=character.get("details",{})
+                status=" · SPEAKING" if name.casefold() in active else ""
+                item=QListWidgetItem(name+status)
+                profile_parts=[
+                    character.get("description",""),
+                    "Appearance: "+character.get("appearance","") if character.get("appearance") else "",
+                    "Personality: "+character.get("personality","") if character.get("personality") else "",
+                    "Background: "+details.get("background",details.get("backstory","")) if details.get("background") or details.get("backstory") else "",
+                    "Speech pattern: "+details.get("speech_pattern","") if details.get("speech_pattern") else "",
+                ]
+                item.setToolTip("\n\n".join(value for value in profile_parts if value) or "No additional profile details.")
+                if status:
+                    item.setForeground(Qt.GlobalColor.cyan)
+                self.chat_roster.addItem(item)
+            if not overview.get("characters"):
+                self.chat_roster.addItem("No Character Profiles in this Plot")
+        except Exception as error:
+            self.chat_roster.addItem("Profile list unavailable")
+            self.chat_roster.setToolTip(str(error))
 
     def send_message(self):
         if not self.chat:return QMessageBox.warning(self,"LORE Chat","Open a conversation first.")
