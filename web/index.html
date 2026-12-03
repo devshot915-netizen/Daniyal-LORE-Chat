@@ -34,15 +34,119 @@
         <div class="section-heading"><div><span class="eyebrow">YOUR COLLECTION</span><h2>Recent Plots</h2></div><button class="text-button" data-go="library">View library →</button></div>
         <div id="plot-grid" class="plot-grid"><div class="empty-state">Loading your local library…</div></div>
       </section>
-      <section id="page-create" class="page">
-        <div class="page-intro"><span class="eyebrow violet">PLOT CREATOR</span><h2>Build a world worth returning to.</h2><p>Start with the world premise. Character profiles, player profiles, Sourcebooks, styles, Plugins and Episodes are built out in the next Creator milestone.</p></div>
-        <form id="plot-form" class="form-card">
-          <label for="plot-title">Plot title <span>0 / 45</span></label><input id="plot-title" maxlength="45" required placeholder="e.g. The Ashen Crown">
-          <label for="plot-description">Description</label><textarea id="plot-description" rows="3" placeholder="A short introduction to this fictional world…"></textarea>
-          <label for="plot-prompt">Main Prompt <span>0 / 5,400</span></label><textarea id="plot-prompt" rows="8" maxlength="5400" placeholder="Define the world rules, premise, narrator, character behavior and roleplay boundaries…"></textarea>
-          <div class="form-footer"><span class="muted-note">Saved locally to your LORE database.</span><button class="primary-button" type="submit">Save Plot</button></div>
-          <p id="form-feedback" class="feedback" role="status"></p>
-        </form>
+      <section id="page-create" class="page creator-page">
+        <div id="creator-empty" class="page-intro">
+          <span class="eyebrow violet">PLOT CREATOR</span><h2>Build a world worth returning to.</h2>
+          <p>Create a Plot first. Its full Creator workspace will open as soon as it is saved.</p>
+          <form id="plot-form" class="form-card creator-new-plot">
+            <label for="plot-title">Plot title <span>0 / 45</span></label><input id="plot-title" maxlength="45" required placeholder="e.g. The Ashen Crown">
+            <label for="plot-description">Description</label><textarea id="plot-description" rows="3" placeholder="A short introduction to this fictional world…"></textarea>
+            <label for="plot-prompt">Main Prompt <span>0 / 5,400</span></label><textarea id="plot-prompt" rows="8" maxlength="5400" placeholder="World rules, premise, narrator, character behavior and roleplay boundaries…"></textarea>
+            <div class="form-footer"><span class="muted-note">Saved locally to your LORE database.</span><button class="primary-button" type="submit">Create Plot</button></div>
+            <p id="form-feedback" class="feedback" role="status"></p>
+          </form>
+        </div>
+        <div id="creator-editor" hidden>
+          <div class="creator-topline"><div><span class="eyebrow violet">PLOT CREATOR WORKSPACE</span><h2 id="creator-title">Untitled Plot</h2><p id="creator-subtitle">Private local world</p></div><div class="creator-actions"><button class="secondary-button" id="creator-back">← Library</button><button class="primary-button" id="creator-start-chat">Start Story</button></div></div>
+          <nav class="creator-tabs" aria-label="Plot Creator tabs">
+            <button class="creator-tab active" data-creator-tab="prompt">01 <span>PROMPT</span></button>
+            <button class="creator-tab" data-creator-tab="sourcebook">02 <span>SOURCEBOOK</span></button>
+            <button class="creator-tab" data-creator-tab="style">03 <span>STYLE</span></button>
+            <button class="creator-tab" data-creator-tab="plugins">04 <span>PLUGINS</span></button>
+            <button class="creator-tab" data-creator-tab="episode">05 <span>EPISODE</span></button>
+            <button class="creator-tab" data-creator-tab="about">06 <span>ABOUT</span></button>
+            <button class="creator-tab" data-creator-tab="setup">07 <span>SETUP</span></button>
+          </nav>
+          <div class="creator-body">
+            <section class="creator-panel active" data-creator-panel="prompt">
+              <div class="creator-panel-heading"><div><span class="eyebrow">WORLD FOUNDATION</span><h3>Prompt & identities</h3></div><button class="primary-button" id="save-prompt">Save Prompt</button></div>
+              <div class="form-card">
+                <label for="edit-plot-title">Plot title <span>45 characters</span></label><input id="edit-plot-title" maxlength="45">
+                <label for="edit-plot-description">Plot description</label><textarea id="edit-plot-description" rows="3"></textarea>
+                <label for="edit-plot-prompt">Main Prompt <span id="prompt-counter">0 / 5,400</span></label><textarea id="edit-plot-prompt" maxlength="5400" rows="8"></textarea>
+                <div class="creator-inline-grid"><label>Narrator<select id="narrator-mode"><option value="third">Third-person narrator</option><option value="first">First-person narrator</option><option value="second">Second-person narrator</option></select></label><label class="check-line"><input id="private-narrator" type="checkbox"> Private narrator</label></div>
+              </div>
+              <div class="creator-subsection"><div class="creator-panel-heading"><div><span class="eyebrow">NPC IDENTITIES</span><h3>Character Profiles <small id="character-count">0 / 10</small></h3></div><button class="secondary-button" id="add-character">＋ Add Character</button></div>
+                <div class="creator-two-col"><div id="character-list" class="creator-list"></div><div class="form-card editor-form" id="character-editor"><div class="muted-note">Select a character or add a new one.</div></div></div>
+              </div>
+              <div class="creator-subsection"><div class="creator-panel-heading"><div><span class="eyebrow">PLAYER IDENTITIES</span><h3>Chat Profiles <small id="profile-count">0 / 5</small></h3></div><button class="secondary-button" id="add-chat-profile">＋ Add Chat Profile</button></div>
+                <div class="creator-two-col"><div id="chat-profile-list" class="creator-list"></div><div class="form-card editor-form" id="chat-profile-editor"><div class="muted-note">Select a Chat Profile or add a new one.</div></div></div>
+              </div>
+            </section>
+            <section class="creator-panel" data-creator-panel="sourcebook">
+              <div class="creator-panel-heading"><div><span class="eyebrow">WORLD KNOWLEDGE</span><h3>Sourcebooks & entries</h3></div><button class="secondary-button" id="add-sourcebook">＋ New Sourcebook</button></div>
+              <div class="creator-two-col"><div><div id="sourcebook-list" class="creator-list"></div><div id="sourcebook-entry-list" class="creator-list compact-list"></div></div>
+                <div class="form-card editor-form" id="sourcebook-editor"><div class="muted-note">Select a Sourcebook or create one to add world knowledge.</div></div></div>
+              <p class="muted-note">Each entry supports up to five trigger keywords. Only relevant or always-active entries are added to the story context.</p>
+            </section>
+            <section class="creator-panel" data-creator-panel="style">
+              <div class="creator-panel-heading"><div><span class="eyebrow">NARRATIVE CONTROLS</span><h3>Story Style</h3></div><button class="primary-button" id="save-style">Save Style</button></div>
+              <div class="form-card creator-fields-grid">
+                <label>Writing preset<select id="style-preset"><option>Custom</option><option>Psychological Romance Novel</option><option>Hard-Boiled Noir</option><option>Warm Youth Story</option><option>Cinematic Action</option><option>Epic Fantasy</option><option>Light Novel</option><option>Psychological Horror</option></select></label>
+                <label>Point of view<select id="style-pov"><option value="third">Third person</option><option value="first">First person</option><option value="second">Second person</option></select></label>
+                <label>Tense<select id="style-tense"><option value="past">Past</option><option value="present">Present</option></select></label>
+                <label>Response length<select id="style-length"><option value="short">Short</option><option value="medium" selected>Medium</option><option value="long">Long</option><option value="auto">Automatic</option></select></label>
+                <label>Dialogue / action balance<select id="style-balance"><option value="dialogue">More dialogue</option><option value="balanced" selected>Balanced</option><option value="description">More actions and descriptions</option></select></label>
+                <label>Story speed<select id="style-speed"><option value="slow">Slow</option><option value="natural" selected>Natural</option><option value="fast">Fast</option></select></label>
+                <label>Difficulty<select id="style-difficulty"><option>Easy</option><option selected>Normal</option><option>Hard</option><option>Extreme</option></select></label>
+                <label>Description density<input id="style-density" type="range" min="1" max="5" value="3"></label>
+                <label>Emotional intensity<input id="style-emotion" type="range" min="1" max="5" value="3"></label>
+                <label>NPC initiative<input id="style-initiative" type="range" min="1" max="5" value="3"></label>
+                <label>Plot twist frequency<input id="style-twists" type="range" min="1" max="5" value="2"></label>
+                <label>Relationship progression<input id="style-relationships" type="range" min="1" max="5" value="3"></label>
+                <label>Event frequency<input id="style-events" type="range" min="1" max="5" value="3"></label>
+                <label>Internal monologue<input id="style-monologue" type="range" min="1" max="5" value="2"></label>
+              </div>
+              <div class="form-card atmosphere-card"><strong>Atmosphere <small>Select up to two</small></strong><div class="atmosphere-options" id="atmosphere-options"><label><input type="checkbox" value="Romance"> Romance</label><label><input type="checkbox" value="Comfort"> Comfort</label><label><input type="checkbox" value="Serious"> Serious</label><label><input type="checkbox" value="Yandere"> Yandere</label><label><input type="checkbox" value="Fantasy"> Fantasy</label><label><input type="checkbox" value="Action"> Action</label><label><input type="checkbox" value="Mystery"> Mystery</label><label><input type="checkbox" value="Horror"> Horror</label><label><input type="checkbox" value="Comedy"> Comedy</label><label><input type="checkbox" value="Drama"> Drama</label><label><input type="checkbox" value="Slice of Life"> Slice of Life</label><label><input type="checkbox" value="Adventure"> Adventure</label></div></div>
+              <div class="style-preview" id="style-preview">A natural-paced scene with balanced dialogue and description. Characters retain agency and react according to established motivations.</div>
+            </section>
+            <section class="creator-panel" data-creator-panel="plugins">
+              <div class="creator-panel-heading"><div><span class="eyebrow">OPTIONAL STORY SYSTEMS</span><h3>Plugins</h3></div><button class="primary-button" id="save-plugins">Save Plugins</button></div>
+              <div class="plugin-grid">
+                <label class="plugin-card"><input type="checkbox" data-plugin="info_box"><span><strong>Info Box</strong><small>Scene, date, location, weather and character status</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="quest"><span><strong>Quest</strong><small>Objectives, progress, rewards and quest states</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="calendar"><span><strong>Calendar & Clock</strong><small>Fictional date, weekday and in-world time</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="dice"><span><strong>Dice Events</strong><small>D20 rolls, bonuses and difficulty thresholds</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="texting"><span><strong>Texting</strong><small>In-world character messages outside the scene</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="diary"><span><strong>Character Diary</strong><small>Private reflections based on established events</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="tier_list"><span><strong>Tier List</strong><small>Creator-defined character rankings and tiers</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="event_cuts"><span><strong>Event Cuts</strong><small>Local illustrations linked to story triggers</small></span></label>
+                <label class="plugin-card"><input type="checkbox" data-plugin="endings"><span><strong>Endings</strong><small>Ending suggestions that require your approval</small></span></label>
+              </div>
+              <p class="muted-note">Plugin toggles and configuration are saved per Plot. Runtime behavior is being implemented in separate milestones.</p>
+            </section>
+            <section class="creator-panel" data-creator-panel="episode">
+              <div class="creator-panel-heading"><div><span class="eyebrow">STORY STARTS</span><h3>Episodes <small id="episode-count">0 / 5</small></h3></div><button class="secondary-button" id="add-episode">＋ Add Episode</button></div>
+              <div class="creator-two-col"><div id="episode-list" class="creator-list"></div><div class="form-card editor-form" id="episode-editor"><div class="muted-note">Add an Episode to define an independent story opening.</div></div></div>
+            </section>
+            <section class="creator-panel" data-creator-panel="about">
+              <div class="creator-panel-heading"><div><span class="eyebrow">PLOT PRESENTATION</span><h3>About this world</h3></div><button class="primary-button" id="save-about">Save About</button></div>
+              <div class="form-card">
+                <label for="about-title">Public title</label><input id="about-title" maxlength="80">
+                <label for="about-description">Public description</label><textarea id="about-description" rows="5"></textarea>
+                <label for="about-genre">Genre</label><input id="about-genre" placeholder="Fantasy, Romance, Mystery…">
+                <label for="about-tags">Tags <small>Comma-separated</small></label><input id="about-tags" placeholder="isekai, academy, magic">
+                <label for="about-cover">Cover image path</label><input id="about-cover" placeholder="Local image path (optional)">
+                <label for="about-credits">Credits and notes</label><textarea id="about-credits" rows="3"></textarea>
+                <label>Local visibility<select id="about-visibility"><option value="private">Private</option><option value="local">Local library</option></select></label>
+              </div>
+            </section>
+            <section class="creator-panel" data-creator-panel="setup">
+              <div class="creator-panel-heading"><div><span class="eyebrow">STARTUP DEFAULTS</span><h3>Plot Setup</h3></div><button class="primary-button" id="save-setup">Save Setup</button></div>
+              <div class="form-card creator-fields-grid">
+                <label>Default Ollama model<input id="setup-model" placeholder="Choose an installed model in chat"></label>
+                <label>Default Chat Profile<select id="setup-profile"><option value="">No default</option></select></label>
+                <label>Default Episode<select id="setup-episode"><option value="">No default</option></select></label>
+                <label>Default character IDs<input id="setup-characters" placeholder="Optional comma-separated character names"></label>
+                <label>Starting in-world date<input id="setup-date" placeholder="Year, month, day"></label>
+                <label>Starting in-world time<input id="setup-time" placeholder="09:00"></label>
+                <label>Context length<select id="setup-context"><option value="4096">4096 tokens</option><option value="8192">8192 tokens</option></select></label>
+                <label>Startup behavior<select id="setup-startup"><option value="episode">Open default Episode</option><option value="choose">Ask me to choose</option><option value="blank">Start without Episode</option></select></label>
+              </div>
+            </section>
+          </div>
+          <p id="creator-feedback" class="feedback" role="status"></p>
+        </div>
       </section>
       <section id="page-chats" class="page">
         <div class="page-intro"><span class="eyebrow violet">STORY HISTORY</span><h2>Your conversations</h2><p>Each chat keeps its own episode, player profile and message history.</p></div>
