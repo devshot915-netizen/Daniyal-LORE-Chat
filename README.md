@@ -13,7 +13,7 @@ Both frontends use the same local database and the same Ollama runtime. The appl
 ## Current foundation status
 
 Implemented in the initial foundation:
-- FastAPI backend bound to localhost by the provided launcher.
+- FastAPI backend bound to localhost by the provided launcher, with duplicate-instance and port-conflict checks.
 - SQLite database with foreign keys, WAL mode and persistent local data.
 - Plot creation, listing, editing and deletion.
 - Separate Character Profile (limit 10) and player Chat Profile (limit 5) records.
@@ -39,21 +39,12 @@ Not yet complete: the full seven-tab Creator, multi-layer memory extraction/dash
 
 1. Install Python 3.11 or newer.
 2. Double-click start_web.bat.
-3. The launcher creates a virtual environment, installs Python dependencies, starts the API on 127.0.0.1:8000 and opens the browser.
+3. The launcher creates a virtual environment, installs Python dependencies, starts the API on 127.0.0.1:8000 if it is not already running, and opens the browser.
 4. Open Settings to check the Ollama connection and installed models.
-
-For manual startup:
-
-~~~powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
-~~~
 
 ## Run the desktop starter
 
-Start the backend with start_web.bat, then run start_desktop.bat in a second window. The desktop frontend talks to the same API and database; it does not create a separate content store.
+Double-click start_desktop.bat. It prepares the same environment, starts or reuses the shared backend without opening a browser, and launches the PySide6 interface. Both frontends use the same local database.
 
 ## Import an existing GGUF model into Ollama
 
