@@ -597,8 +597,8 @@ class LoreWindow(QMainWindow):
         form=QFormLayout()
         self.primary_model=QComboBox()
         self.utility_model=QComboBox()
-        self.context=QComboBox()
-        self.context.addItems(["4096","8192"])
+        self.context_setting=QComboBox()
+        self.context_setting.addItems(["4096","8192"])
         form.addRow("Primary Story Model",self.primary_model)
         form.addRow("Utility Model",self.utility_model)
         form.addRow("Default Context",self.context)
@@ -674,10 +674,11 @@ class LoreWindow(QMainWindow):
             if provider.get("is_default") else "Edit this local engine connection."
         )
 
-    def refresh_local_providers(self, selected_id=None):
+    def refresh_local_providers(self, status=None, selected_id=None):
         online={}
         try:
-            status=call_api("/api/local-ai/status")
+            if status is None:
+                status=call_api("/api/local-ai/status")
             online={item["id"]:item for item in status.get("providers",[])}
         except Exception:
             pass
@@ -713,7 +714,7 @@ class LoreWindow(QMainWindow):
                 payload,
             )
             self.provider_feedback.setText("Saved. Testing the local server…")
-            self.refresh_local_providers(saved["id"])
+            self.refresh_local_providers(selected_id=saved["id"])
             self.load_models()
             self.test_local_provider()
         except Exception as error:
@@ -828,7 +829,7 @@ class LoreWindow(QMainWindow):
         setup=self.sections.get("setup",{})
         for combo in [self.setup_model]:
             combo.clear();combo.addItem("");combo.addItems([x["name"] for x in self.models])
-        self.setup_model.setCurrentText(setup.get("model",""))
+        self.setup_model.setCurrentIndex(max(0,self.setup_model.findData(setup.get("model",""))))
         self.setup_profile.clear();self.setup_profile.addItem("")
         for item in self.overview.get("chat_profiles",[]):self.setup_profile.addItem(item["name"],item["id"])
         self.setup_profile.setCurrentIndex(max(0,self.setup_profile.findData(setup.get("default_chat_profile_id"))))
@@ -1007,7 +1008,7 @@ class LoreWindow(QMainWindow):
         except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
     def save_setup(self):
-        data={"model":self.setup_model.currentText(),"default_chat_profile_id":self.setup_profile.currentData(),
+        data={"model":self.setup_model.currentData() or "","default_chat_profile_id":self.setup_profile.currentData(),
               "default_episode_id":self.setup_episode.currentData(),"context_length":int(self.setup_context.currentText()),
               "start_date":self.setup_date.text(),"start_time":self.setup_time.text(),"startup_behavior":self.setup_start.currentText()}
         try:call_api(f"/api/plots/{self.plot['id']}/sections/setup","PUT",data);QMessageBox.information(self,"LORE Chat","Setup saved.")
@@ -1035,8 +1036,7 @@ class LoreWindow(QMainWindow):
             self.chat=next((x for x in items if x["id"]==chat_id),None)
             if not self.chat:raise RuntimeError("Conversation not found.")
             self.chat_title.setText(self.chat["title"])
-            self.chat_model.clear();self.chat_model.addItems([x["name"] for x in self.models])
-            self.chat_model.setCurrentText(self.chat.get("model") or self.model_config.get("primary_model",""))
+            self._fill_model_combo(self.chat_model,self.chat.get("model") or self.model_config.get("primary_model",""))
             self.load_messages();self.show_page("chat")
         except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
@@ -1050,7 +1050,7 @@ class LoreWindow(QMainWindow):
 
     def send_message(self):
         if not self.chat:return QMessageBox.warning(self,"LORE Chat","Open a conversation first.")
-        text=self.chat_input.toPlainText().strip();model=self.chat_model.currentText()
+        text=self.chat_input.toPlainText().strip();model=self.chat_model.currentData()
         if not text:return
         if not model:return QMessageBox.warning(self,"LORE Chat","Select a local model.")
         self.chat_input.clear()
@@ -1089,7 +1089,7 @@ class LoreWindow(QMainWindow):
 
     def regenerate(self):
         if not self.chat:return
-        model=self.chat_model.currentText() or self.chat.get("model","")
+        model=self.chat_model.currentData() or self.chat.get("model","")
         if not model:return QMessageBox.warning(self,"LORE Chat","Choose a model first.")
         self.load_messages(exclude_latest_assistant=True)
         self.chat_log.appendPlainText("\n\n[LORE]\n")
@@ -1177,27 +1177,44 @@ class LoreWindow(QMainWindow):
         try:call_api("/api/chats/"+chat_id,"DELETE");self.load_chats()
         except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
+    def _fill_model_combo(self, combo, selected=""):
+        combo.clear()
+        combo.addItem("Select local model", "")
+        for model in self.models:
+            combo.addItem(model.get("label") or model["name"], model["name"])
+        match = next(
+            (item for item in self.models if item["name"] == selected or item.get("model_id") == selected),
+            None,
+        )
+        combo.setCurrentIndex(max(0, combo.findData(match["name"] if match else "")))
+
     def load_models(self):
         try:
-            status=call_api("/api/ollama/status")
+            status=call_api("/api/local-ai/status")
             self.models=status.get("models",[])
             self.model_config=call_api("/api/models/config")
-            names=[x["name"] for x in self.models]
-            for combo in [self.primary_model,self.setup_model,self.chat_model]:
-                previous=combo.currentText();combo.clear();combo.addItem("");combo.addItems(names)
-                if previous in names:combo.setCurrentText(previous)
-            self.utility_model.clear();self.utility_model.addItem("");self.utility_model.addItems(names)
-            self.primary_model.setCurrentText(self.model_config.get("primary_model",""))
-            self.utility_model.setCurrentText(self.model_config.get("utility_model",""))
+            self._fill_model_combo(self.primary_model,self.model_config.get("primary_model",""))
+            self._fill_model_combo(self.utility_model,self.model_config.get("utility_model",""))
+            self._fill_model_combo(self.setup_model,self.model_config.get("primary_model",""))
             self.context_setting.setCurrentText(str(self.model_config.get("default_context_length",4096)))
-            self.ollama_status.setText("Ollama connected · "+str(len(names))+" model(s)" if status.get("connected") else "Ollama unavailable: "+str(status.get("error","")))
-            self.runtime.setText("Local API connected · "+("Ollama ready" if status.get("connected") else "Ollama offline"))
-        except Exception as error:self.ollama_status.setText(str(error))
+            connected=sum(1 for item in status.get("providers",[]) if item.get("connected"))
+            total=len(status.get("providers",[]))
+            self.ollama_status.setText(
+                "Local AI engines online: "+str(connected)+" / "+str(total)+" · "+str(len(self.models))+" model(s)"
+                if connected else "No local AI engine is responding. Start Ollama, LM Studio, Jan or another configured server."
+            )
+            self.runtime.setText("Local API connected · "+str(connected)+" local engine(s) online")
+            self.refresh_local_providers(status)
+            if self.chat is not None:
+                self._fill_model_combo(self.chat_model,self.chat.get("model") or self.model_config.get("primary_model",""))
+        except Exception as error:
+            self.ollama_status.setText(str(error))
+            self.runtime.setText("Local AI status unavailable")
 
     def save_model_settings(self):
         try:
             self.model_config=call_api("/api/models/config","PUT",{
-                "primary_model":self.primary_model.currentText(),"utility_model":self.utility_model.currentText(),
+                "primary_model":self.primary_model.currentData() or "","utility_model":self.utility_model.currentData() or "",
                 "default_context_length":int(self.context_setting.currentText())
             })
             self.load_models();QMessageBox.information(self,"LORE Chat","Model slots saved.")
