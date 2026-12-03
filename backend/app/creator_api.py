@@ -236,6 +236,10 @@ def update_character(character_id: str, payload: dict = Body(...)):
 @router.delete("/characters/{character_id}", status_code=204)
 def delete_character(character_id: str):
     require_character(character_id)
+    media_items = database.fetch_all("SELECT relative_path FROM media WHERE owner_type='character' AND owner_id=?", (character_id,))
+    for item in media_items:
+        (database.get_data_dir() / "media" / item["relative_path"]).unlink(missing_ok=True)
+    database.execute("DELETE FROM media WHERE owner_type='character' AND owner_id=?", (character_id,))
     database.execute("DELETE FROM characters WHERE id=?", (character_id,))
     return None
 
@@ -338,13 +342,51 @@ def register_character_image(character_id: str, payload: dict = Body(...)):
 @router.delete("/characters/{character_id}/images/{image_id}", status_code=204)
 def delete_character_image(character_id: str, image_id: str):
     require_character(character_id)
-    if not database.execute(
-        "DELETE FROM character_images WHERE id=? AND character_id=?",
+    image = database.fetch_one(
+        "SELECT * FROM character_images WHERE id=? AND character_id=?",
         (image_id, character_id),
-    ):
+    )
+    if not image:
         raise HTTPException(status_code=404, detail="Character image not found")
+    (database.get_data_dir() / "media" / image["file_path"]).unlink(missing_ok=True)
+    database.execute("DELETE FROM media WHERE id=?", (image_id,))
+    database.execute("DELETE FROM character_images WHERE id=? AND character_id=?", (image_id, character_id))
     return None
 
+
+
+
+@router.get("/episodes/{episode_id}/images")
+def get_episode_images(episode_id: str):
+    episode = database.fetch_one("SELECT id FROM episodes WHERE id=?", (episode_id,))
+    if not episode:
+        raise HTTPException(status_code=404, detail="Episode not found")
+    items = database.fetch_all(
+        """SELECT media.*, episode_images.position FROM episode_images
+        JOIN media ON media.id=episode_images.media_id
+        WHERE episode_images.episode_id=? ORDER BY episode_images.position""",
+        (episode_id,),
+    )
+    for item in items:
+        item["url"] = "/local-media/" + item["relative_path"]
+    return items
+
+
+@router.delete("/episodes/{episode_id}/images/{media_id}", status_code=204)
+def delete_episode_image(episode_id: str, media_id: str):
+    episode = database.fetch_one("SELECT id FROM episodes WHERE id=?", (episode_id,))
+    if not episode:
+        raise HTTPException(status_code=404, detail="Episode not found")
+    media = database.fetch_one(
+        """SELECT media.* FROM media JOIN episode_images ON episode_images.media_id=media.id
+        WHERE episode_images.episode_id=? AND media.id=?""",
+        (episode_id, media_id),
+    )
+    if not media:
+        raise HTTPException(status_code=404, detail="Episode image not found")
+    (database.get_data_dir() / "media" / media["relative_path"]).unlink(missing_ok=True)
+    database.execute("DELETE FROM media WHERE id=?", (media_id,))
+    return None
 
 @router.put("/chat-profiles/{profile_id}")
 def update_chat_profile(profile_id: str, payload: dict = Body(...)):
@@ -497,6 +539,8 @@ def creator_overview(plot_id: str):
             "SELECT * FROM character_images WHERE character_id=? ORDER BY position",
             (character["id"],),
         )
+        for image in character["images"]:
+            image["url"] = "/local-media/" + image["file_path"]
     return {
         "characters": characters,
         "chat_profiles": database.fetch_all("SELECT * FROM chat_profiles WHERE plot_id=? ORDER BY created_at", (plot_id,)),
