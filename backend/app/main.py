@@ -21,9 +21,10 @@ from .creator_api import router as creator_router, initialize_creator_schema
 from .memory_api import router as memory_router, initialize_memory_schema
 from .chat_api import router as chat_router, initialize_chat_schema
 from .plugins_api import router as plugins_router, initialize_plugin_schema
+from .local_ai_api import router as local_ai_router
 from .suggestion_api import router as suggestion_router, initialize_suggestion_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
-from .services.ollama_service import list_models, stream_chat
+from .services.local_ai_service import discover_all_models, initialize_local_ai_schema, stream_chat
 from .services.prompt_builder import build_system_prompt
 from .services.memory_service import retrieve_relevant_memories
 from .services.anti_repetition import is_repetitive
@@ -42,6 +43,7 @@ app.include_router(memory_router)
 app.include_router(chat_router)
 app.include_router(plugins_router)
 app.include_router(suggestion_router)
+app.include_router(local_ai_router)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT_DIR / "web"
@@ -55,6 +57,7 @@ def on_startup() -> None:
     initialize_chat_schema()
     initialize_plugin_schema()
     initialize_suggestion_schema()
+    initialize_local_ai_schema()
 
 
 
@@ -147,11 +150,14 @@ def health():
 
 @app.get("/api/ollama/status")
 async def ollama_status():
-    try:
-        models = await list_models()
-        return {"connected": True, "models": models}
-    except (httpx.HTTPError, ValueError) as error:
-        return {"connected": False, "models": [], "error": str(error)}
+    result = await discover_all_models()
+    result["models"] = result["models"]
+    return result
+
+
+@app.get("/api/local-ai/status")
+async def local_ai_status():
+    return await discover_all_models()
 
 
 

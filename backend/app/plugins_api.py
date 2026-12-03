@@ -8,7 +8,7 @@ from datetime import datetime
 from fastapi import APIRouter, Body, HTTPException
 
 from . import database
-from .services.ollama_service import chat_once
+from .services.local_ai_service import chat_once
 
 router = APIRouter(prefix="/api", tags=["story-plugins"])
 

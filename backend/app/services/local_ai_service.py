@@ -74,8 +74,6 @@ def normalize_base_url(provider_type: str, value: str) -> str:
     else:
         if path.endswith("/v1"):
             pass
-        elif path.endswith("/v1/models") or path.endswith("/v1/chat/completions"):
-            path = path.rsplit("/", 1)[0].rsplit("/", 1)[0]
         elif not path:
             path = "/v1"
         else:
