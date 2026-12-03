@@ -411,4 +411,7 @@ def serve_home():
     return FileResponse(WEB_DIR / "index.html")
 
 
+MEDIA_DIR = database.get_data_dir() / "media"
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets", check_dir=False), name="assets")
+app.mount("/local-media", StaticFiles(directory=MEDIA_DIR, check_dir=False), name="local-media")
