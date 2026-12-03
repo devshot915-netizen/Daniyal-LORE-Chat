@@ -11,12 +11,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import database
+from .creator_api import router as creator_router, initialize_creator_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
 from .services.ollama_service import list_models, stream_chat
 from .services.prompt_builder import build_system_prompt
 from .services.sourcebook import retrieve_entries
 
-app = FastAPI(title="LORE Chat Local API", version="0.1.0")
+app = FastAPI(title="LORE Chat Local API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
@@ -24,6 +25,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
+app.include_router(creator_router)
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT_DIR / "web"
 
@@ -31,6 +34,7 @@ WEB_DIR = ROOT_DIR / "web"
 @app.on_event("startup")
 def on_startup() -> None:
     database.initialize_database()
+    initialize_creator_schema()
 
 
 @app.get("/api/health")
