@@ -20,6 +20,7 @@ from . import database
 from .creator_api import router as creator_router, initialize_creator_schema
 from .memory_api import router as memory_router, initialize_memory_schema
 from .chat_api import router as chat_router, initialize_chat_schema
+from .plugins_api import router as plugins_router, initialize_plugin_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
 from .services.ollama_service import list_models, stream_chat
 from .services.prompt_builder import build_system_prompt
@@ -37,6 +38,7 @@ app.add_middleware(
 app.include_router(creator_router)
 app.include_router(memory_router)
 app.include_router(chat_router)
+app.include_router(plugins_router)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT_DIR / "web"
@@ -48,6 +50,7 @@ def on_startup() -> None:
     initialize_creator_schema()
     initialize_memory_schema()
     initialize_chat_schema()
+    initialize_plugin_schema()
 
 
 
