@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -49,6 +55,66 @@ async def ollama_status():
         return {"connected": True, "models": models}
     except (httpx.HTTPError, ValueError) as error:
         return {"connected": False, "models": [], "error": str(error)}
+
+
+
+
+@app.post("/api/ollama/import")
+async def import_ollama_model(payload: dict):
+    source_value = str(payload.get("gguf_path", "")).strip()
+    model_tag = str(payload.get("model_tag", "")).strip()
+    if not source_value or "\n" in source_value or "\r" in source_value:
+        raise HTTPException(status_code=422, detail="Choose a valid local GGUF file path")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,48}", model_tag):
+        raise HTTPException(status_code=422, detail="Model tag must use 2–49 letters, numbers, dots, underscores or hyphens")
+    source = Path(source_value).expanduser()
+    if not source.is_file() or source.suffix.lower() not in {".gguf", ".ggml"}:
+        raise HTTPException(status_code=400, detail="The selected model file does not exist or is not a GGUF/GGML file")
+
+    executable = shutil.which("ollama")
+    if not executable and os.name == "nt":
+        candidates = [
+            Path(os.getenv("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe",
+            Path("C:/Program Files/Ollama/ollama.exe"),
+        ]
+        executable = next((str(path) for path in candidates if path.is_file()), None)
+    if not executable:
+        raise HTTPException(status_code=503, detail="Ollama CLI was not found. Install or start Ollama first.")
+
+    import_dir = None
+    try:
+        import_dir = Path(tempfile.mkdtemp(prefix=".lore_ollama_import_", dir=str(source.parent)))
+        linked_model = import_dir / "model.gguf"
+        try:
+            os.link(source, linked_model)
+        except OSError as error:
+            raise HTTPException(
+                status_code=400,
+                detail="Could not create a temporary hard link beside the selected model. Keep the GGUF on a local NTFS drive and try again.",
+            ) from error
+        (import_dir / "Modelfile").write_text("FROM ./model.gguf\n", encoding="utf-8")
+
+        def run_import():
+            return subprocess.run(
+                [executable, "create", model_tag, "-f", "Modelfile"],
+                cwd=str(import_dir),
+                capture_output=True,
+                text=True,
+                timeout=3600,
+                check=False,
+            )
+
+        try:
+            result = await asyncio.to_thread(run_import)
+        except subprocess.TimeoutExpired as error:
+            raise HTTPException(status_code=504, detail="Ollama model import exceeded the one-hour safety limit") from error
+        output = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
+        if result.returncode != 0:
+            raise HTTPException(status_code=500, detail=output[-6000:] or "Ollama could not import the selected model")
+        return {"success": True, "model": model_tag, "output": output[-6000:]}
+    finally:
+        if import_dir and import_dir.exists():
+            shutil.rmtree(import_dir, ignore_errors=True)
 
 
 @app.get("/api/plots")
