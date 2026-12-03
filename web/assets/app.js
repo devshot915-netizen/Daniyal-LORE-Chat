@@ -329,6 +329,13 @@ function renderCharacterEditor() {
     ).join("") + '</div>' +
     '<label>Mannerism example category</label><select id="mannerism-category"><option>Greeting</option><option>Anger</option><option>Sadness</option><option>Happiness</option><option>Embarrassment</option><option>Romantic interaction</option><option>Conflict</option><option>Ordinary conversation</option><option>Actions</option><option>Dialogue formatting</option></select>' +
     '<label>Example dialogue / actions <small>4,500 characters total per character</small></label><textarea id="mannerism-content" rows="3" placeholder="@Mira:&#10;*She gives a small nod.*&#10;Good morning."></textarea>' +
+    '<div class="image-manager"><label>Character images <small>Up to five images. First image can serve as the avatar.</small></label>' +
+    '<input id="character-image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">' +
+    '<button class="secondary-button" id="upload-character-image" type="button">Upload Image</button>' +
+    '<div class="image-strip">' + (item?.images || []).map((image) =>
+      '<div class="image-item"><img class="image-thumb" src="' + escapeHtml(image.url) + '" alt="Character artwork">' +
+      '<button class="danger-button" data-remove-character-image="' + escapeHtml(image.id) + '">Remove</button></div>'
+    ).join("") + '</div></div>' +
     '<div class="editor-form-actions"><button class="primary-button" id="save-character">Save Character</button>' +
     (item ? '<button class="danger-button" id="delete-character">Delete</button>' : '') + '</div>';
   $("#save-character").addEventListener("click", saveCharacter);
@@ -576,8 +583,63 @@ async function addSourcebook() {
   } catch (error) { feedback(error.message); }
 }
 
+async 
+
+async function uploadMedia(ownerType, ownerId, file) {
+  if (!file) throw new Error("Choose an image file first.");
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(
+    "/api/plots/" + state.activePlot.id + "/media/" + ownerType + "/" + ownerId,
+    { method: "POST", body: form }
+  );
+  if (!response.ok) {
+    let detail = response.statusText;
+    try { detail = (await response.json()).detail || detail; } catch {}
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+async function uploadCharacterImage() {
+  const item = state.selectedCharacter;
+  const file = $("#character-image-file").files[0];
+  if (!item) return feedback("Save the Character Profile before adding images.");
+  try {
+    await uploadMedia("character", item.id, file);
+    await reloadCreator();
+    state.selectedCharacter = state.overview.characters.find((character) => character.id === item.id);
+    renderCreatorLists();
+    renderCharacterEditor();
+    feedback("Character image uploaded.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function removeCharacterImage(imageId) {
+  const item = state.selectedCharacter;
+  if (!item) return;
+  try {
+    await request("/api/characters/" + item.id + "/images/" + imageId, { method: "DELETE" });
+    await reloadCreator();
+    state.selectedCharacter = state.overview.characters.find((character) => character.id === item.id);
+    renderCreatorLists();
+    renderCharacterEditor();
+    feedback("Character image removed.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function uploadAboutCover() {
+  const file = $("#about-cover-file").files[0];
+  try {
+    const media = await uploadMedia("plot", state.activePlot.id, file);
+    $("#about-cover").value = media.url;
+    feedback("Plot cover uploaded. Save About to keep the selected cover path.");
+  } catch (error) { feedback(error.message); }
+}
+
 async function renderEpisodeEditor() {
   const item = state.selectedEpisode;
+  const images = item ? await request("/api/episodes/" + item.id + "/images") : [];
   $("#episode-editor").innerHTML =
     '<h4>' + (item ? "Edit Episode" : "New Episode") + '</h4>' +
     '<label>Episode title</label><input id="episode-title" maxlength="80" value="' + escapeHtml(item?.title || "") + '">' +
@@ -585,11 +647,39 @@ async function renderEpisodeEditor() {
     '<label>Opening Scene <small id="episode-counter">' + (item?.opening_scene?.length || 0) + ' / 3,300</small></label>' +
     '<textarea id="episode-opening" rows="8" maxlength="3300">' + escapeHtml(item?.opening_scene || "") + '</textarea>' +
     '<label class="check-line"><input id="episode-default" type="checkbox" ' + (item?.is_default ? "checked" : "") + '> Default Episode</label>' +
+    (item ? '<div class="image-manager"><label>Episode image</label><input id="episode-image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><button class="secondary-button" id="upload-episode-image" type="button">Upload Episode Image</button><div class="image-strip">' +
+      images.map((image) => '<div class="image-item"><img class="image-thumb" src="' + escapeHtml(image.url) + '" alt="Episode illustration"><button class="danger-button" data-remove-episode-image="' + escapeHtml(image.id) + '">Remove</button></div>').join("") +
+      '</div></div>' : '') +
     '<div class="editor-form-actions"><button class="primary-button" id="save-episode">Save Episode</button>' +
     (item ? '<button class="danger-button" id="delete-episode">Delete</button>' : '') + '</div>';
   $("#episode-opening").addEventListener("input", () => $("#episode-counter").textContent = $("#episode-opening").value.length + " / 3,300");
   $("#save-episode").addEventListener("click", saveEpisode);
-  if (item) $("#delete-episode").addEventListener("click", deleteEpisode);
+  if (item) {
+    $("#delete-episode").addEventListener("click", deleteEpisode);
+    $("#upload-episode-image").addEventListener("click", uploadEpisodeImage);
+    $("[data-remove-episode-image]").forEach((button) => button.addEventListener("click", () => removeEpisodeImage(button.dataset.removeEpisodeImage)));
+  }
+}
+
+
+
+async function uploadEpisodeImage() {
+  if (!state.selectedEpisode) return feedback("Save the Episode before adding an image.");
+  try {
+    const file = $("#episode-image-file").files[0];
+    await uploadMedia("episode", state.selectedEpisode.id, file);
+    await renderEpisodeEditor();
+    feedback("Episode illustration uploaded.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function removeEpisodeImage(mediaId) {
+  if (!state.selectedEpisode) return;
+  try {
+    await request("/api/episodes/" + state.selectedEpisode.id + "/images/" + mediaId, { method: "DELETE" });
+    await renderEpisodeEditor();
+    feedback("Episode illustration removed.");
+  } catch (error) { feedback(error.message); }
 }
 
 async function saveEpisode() {
@@ -936,6 +1026,7 @@ function bindEvents() {
   $("#save-plugins").addEventListener("click", savePlugins);
   $("#save-about").addEventListener("click", saveAbout);
   $("#save-setup").addEventListener("click", saveSetup);
+  $("#upload-about-cover").addEventListener("click", uploadAboutCover);
   $("#edit-plot-prompt").addEventListener("input", () => $("#prompt-counter").textContent = $("#edit-plot-prompt").value.length + " / 5,400");
   $("#style-preset").addEventListener("change", updateStylePreview);
   $$("[id^=style-]").forEach((node) => node.addEventListener("input", updateStylePreview));
