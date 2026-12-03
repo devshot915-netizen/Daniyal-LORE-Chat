@@ -1100,22 +1100,61 @@ async function loadModels() {
     const previous = $("#chat-model").value;
     const response = await request("/api/ollama/status");
     state.models = response.models || [];
-    const select = $("#chat-model");
-    select.innerHTML = '<option value="">Select local model</option>' + state.models.map((model) =>
+    const options = '<option value="">Select local model</option>' + state.models.map((model) =>
       '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
     ).join("");
-    if (state.models.some((model) => model.name === previous)) select.value = previous;
+    $("#chat-model").innerHTML = options;
+    $("#primary-model-setting").innerHTML = '<option value="">Choose primary model</option>' + state.models.map((model) =>
+      '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
+    ).join("");
+    $("#utility-model").innerHTML = '<option value="">Use primary model</option>' + state.models.map((model) =>
+      '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
+    ).join("");
+    if (state.models.some((model) => model.name === previous)) $("#chat-model").value = previous;
+    const config = await request("/api/models/config");
+    state.modelConfig = config;
+    $("#primary-model-setting").value = config.primary_model || "";
+    $("#utility-model").value = config.utility_model || "";
+    $("#default-context-setting").value = String(config.default_context_length || 4096);
     $("#runtime-dot").classList.toggle("online", response.connected);
     $("#runtime-label").textContent = response.connected ? "Ollama connected" : "Ollama unavailable";
     $("#runtime-detail").textContent = response.connected ? state.models.length + " local model(s)" : "Start Ollama to chat";
     $("#ollama-details").textContent = response.connected
       ? state.models.map((model) => model.name + " · " + (model.size ? Math.round(model.size / 1e9 * 10) / 10 + " GB" : "local model")).join("\n") || "Connected, but no model is installed."
       : response.error || "Cannot connect to http://127.0.0.1:11434";
+    if (!$("#chat-model").value && config.primary_model && state.models.some((model) => model.name === config.primary_model)) {
+      $("#chat-model").value = config.primary_model;
+    }
   } catch (error) {
     $("#runtime-label").textContent = "Backend unavailable";
     $("#runtime-detail").textContent = error.message;
     $("#ollama-details").textContent = error.message;
   }
+}
+
+async function saveModelConfig() {
+  try {
+    const config = await request("/api/models/config", {
+      method: "PUT",
+      body: JSON.stringify({
+        primary_model: $("#primary-model-setting").value,
+        utility_model: $("#utility-model").value,
+        default_context_length: Number($("#default-context-setting").value)
+      })
+    });
+    state.modelConfig = config;
+    if (config.primary_model && state.models.some((model) => model.name === config.primary_model)) {
+      $("#chat-model").value = config.primary_model;
+    }
+    $("#model-config-feedback").textContent = "Model slots saved.";
+  } catch (error) {
+    $("#model-config-feedback").textContent = error.message;
+  }
+}
+
+function selectedUtilityModel() {
+  return $("#utility-model").value || $("#chat-model").value ||
+    state.modelConfig?.utility_model || state.modelConfig?.primary_model || "";
 }
 
 async function refreshRuntime() { await loadModels(); }
@@ -1301,7 +1340,7 @@ async function extractMemories() {
   try {
     const result = await request("/api/chats/" + state.activeChat.id + "/memories/extract", {
       method: "POST",
-      body: JSON.stringify({ model: $("#chat-model").value })
+      body: JSON.stringify({ model: selectedUtilityModel() })
     });
     $("#sourcebook-status").textContent = result.count
       ? result.count + " memory suggestion(s) ready for review."
@@ -1475,7 +1514,7 @@ async function suggestQuestWithAI() {
   button.disabled = true;
   try {
     const result = await request("/api/chats/" + state.activeChat.id + "/quests/suggest", {
-      method: "POST", body: JSON.stringify({ model: $("#chat-model").value })
+      method: "POST", body: JSON.stringify({ model: selectedUtilityModel() })
     });
     if (result.suggestion === null) {
       $("#plugin-runtime-status").textContent = result.message;
@@ -1622,7 +1661,7 @@ async function generateDiary() {
   try {
     await request("/api/chats/" + state.activeChat.id + "/diary/generate", {
       method: "POST",
-      body: JSON.stringify({ character_id: characterId, model: $("#chat-model").value })
+      body: JSON.stringify({ character_id: characterId, model: selectedUtilityModel() })
     });
     await loadDiaryEntries();
   } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
@@ -1874,6 +1913,7 @@ function bindEvents() {
   $("#save-chat-summary").addEventListener("click", saveChatSummary);
   $("#add-timeline-event").addEventListener("click", addTimelineEvent);
   $("#refresh-runtime").addEventListener("click", refreshRuntime);
+  $("#save-model-config").addEventListener("click", saveModelConfig);
   $("#import-model").addEventListener("click", importLocalModel);
   $("#creator-back").addEventListener("click", () => showPage("library"));
   $("#creator-start-chat").addEventListener("click", startStory);
