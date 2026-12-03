@@ -428,7 +428,8 @@ async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_use
     chat = database.fetch_one("SELECT * FROM chats WHERE id=?", (chat_id,))
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
-    model = payload.model or chat["model"]
+    config_row = database.fetch_one("SELECT value FROM app_settings WHERE key='primary_model'")
+    model = payload.model or chat["model"] or (config_row["value"] if config_row else "")
     if not model:
         raise HTTPException(status_code=400, detail="Choose an installed Ollama model before sending a message")
 
@@ -530,7 +531,9 @@ async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_use
     model_messages = [{"role": "system", "content": system_prompt}] + [
         {"role": item["role"], "content": item["content"]} for item in history
     ]
-    context_length = int(setup.get("context_length", 4096))
+    context_row = database.fetch_one("SELECT value FROM app_settings WHERE key='default_context_length'")
+    default_context = int(context_row["value"]) if context_row else 4096
+    context_length = int(setup.get("context_length", default_context))
     if context_length not in (4096, 8192):
         context_length = 4096
 
