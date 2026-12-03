@@ -54,6 +54,8 @@ function showPage(name) {
   $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.page === name));
   const titles = {
     home: "Your stories, in one place.",
+    discover: "Explore your local worlds.",
+    "my-page": "Your storyteller profile.",
     create: "Plot Creator.",
     chats: "Your conversations.",
     library: "Your world library.",
@@ -63,6 +65,8 @@ function showPage(name) {
   $("#page-title").textContent = titles[name] || "LORE Chat";
   if (name === "chats") loadChats();
   if (name === "library") loadPlots("#library-grid");
+  if (name === "discover") loadDiscover();
+  if (name === "my-page") loadMyPage();
 }
 
 function renderPlots(target) {
@@ -142,6 +146,70 @@ async function openCreator(plotId) {
     showPage("create");
   } catch (error) {
     alert("Could not open Plot Creator: " + error.message);
+  }
+}
+
+
+
+async function loadDiscover() {
+  try {
+    const plots = await request("/api/discover");
+    const container = $("#discover-grid");
+    if (!plots.length) {
+      container.innerHTML = '<div class="empty-state">Your local Discover space is empty. Create a Plot to see it here.</div>';
+      return;
+    }
+    container.innerHTML = plots.map((plot) =>
+      '<article class="plot-card" data-discover-id="' + escapeHtml(plot.id) + '" tabindex="0">' +
+      '<div class="plot-icon">✦</div><h3>' + escapeHtml(plot.title) + '</h3>' +
+      '<p>' + escapeHtml(plot.description || "A private fictional world.") + '</p>' +
+      '<small class="muted-note">' + plot.chat_count + ' stories · ' + plot.message_count + ' messages</small></article>'
+    ).join("");
+    container.querySelectorAll("[data-discover-id]").forEach((card) => {
+      card.addEventListener("click", () => openCreator(card.dataset.discoverId));
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") openCreator(card.dataset.discoverId);
+      });
+    });
+  } catch (error) {
+    $("#discover-grid").innerHTML = '<div class="empty-state">' + escapeHtml(error.message) + '</div>';
+  }
+}
+
+async function loadMyPage() {
+  try {
+    const [profile, stats] = await Promise.all([
+      request("/api/profile"),
+      request("/api/creator/stats")
+    ]);
+    $("#profile-name").value = profile.name || "Storyteller";
+    $("#profile-bio").value = profile.bio || "";
+    const labels = {
+      plots: "Plots", characters: "Character Profiles", chat_profiles: "Chat Profiles",
+      chats: "Conversations", messages: "Messages", memories: "Saved Memories"
+    };
+    $("#creator-statistics").innerHTML = Object.entries(labels).map(([key, label]) =>
+      '<div class="stat-tile"><strong>' + Number(stats[key] || 0) +
+      '</strong><small>' + label + '</small></div>'
+    ).join("");
+  } catch (error) {
+    $("#creator-statistics").textContent = error.message;
+  }
+}
+
+async function saveLocalProfile(event) {
+  event.preventDefault();
+  try {
+    const profile = await request("/api/profile", {
+      method: "PUT",
+      body: JSON.stringify({
+        name: $("#profile-name").value.trim(),
+        bio: $("#profile-bio").value
+      })
+    });
+    $("#profile-feedback").textContent = "Saved local profile: " + profile.name;
+  } catch (error) {
+    $("#profile-feedback").textContent = error.message;
   }
 }
 
@@ -1148,6 +1216,7 @@ function bindEvents() {
     applyLanguage();
   });
   $("#plot-form").addEventListener("submit", createPlot);
+  $("#profile-form").addEventListener("submit", saveLocalProfile);
   $("#message-form").addEventListener("submit", sendMessage);
   $("#toggle-memory").addEventListener("click", async () => {
     $("#memory-panel").hidden = !$("#memory-panel").hidden;
