@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,7 @@ from .memory_api import router as memory_router, initialize_memory_schema
 from .chat_api import router as chat_router, initialize_chat_schema
 from .plugins_api import router as plugins_router, initialize_plugin_schema
 from .local_ai_api import router as local_ai_router
+from .admin_api import router as admin_router, initialize_admin_schema, require_admin
 from .suggestion_api import router as suggestion_router, initialize_suggestion_schema
 from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCreate, PlotCreate, SourcebookCreate, SourcebookEntryCreate, UserMessageCreate
 from .services.local_ai_service import discover_all_models, initialize_local_ai_schema, stream_chat
@@ -44,6 +45,7 @@ app.include_router(chat_router)
 app.include_router(plugins_router)
 app.include_router(suggestion_router)
 app.include_router(local_ai_router)
+app.include_router(admin_router)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT_DIR / "web"
@@ -58,6 +60,7 @@ def on_startup() -> None:
     initialize_plugin_schema()
     initialize_suggestion_schema()
     initialize_local_ai_schema()
+    initialize_admin_schema()
 
 
 
@@ -77,7 +80,7 @@ def get_model_config():
 
 
 @app.put("/api/models/config")
-def save_model_config(payload: dict = Body(...)):
+def save_model_config(payload: dict = Body(...), admin: dict = Depends(require_admin)):
     primary = str(payload.get("primary_model", "")).strip()
     utility = str(payload.get("utility_model", "")).strip()
     context = int(payload.get("default_context_length", 4096))
@@ -163,7 +166,7 @@ async def local_ai_status():
 
 
 @app.post("/api/ollama/import")
-async def import_ollama_model(payload: dict):
+async def import_ollama_model(payload: dict, admin: dict = Depends(require_admin)):
     source_value = str(payload.get("gguf_path", "")).strip()
     model_tag = str(payload.get("model_tag", "")).strip()
     if not source_value or "\n" in source_value or "\r" in source_value:

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 
 from . import database
+from .admin_api import require_admin
 from .services.local_ai_service import (
     create_provider_record,
     discover_all_models,
@@ -28,7 +29,7 @@ def get_local_ai_providers():
 
 
 @router.post("/providers", status_code=201)
-def add_local_ai_provider(payload: dict = Body(...)):
+def add_local_ai_provider(payload: dict = Body(...), admin: dict = Depends(require_admin)):
     item = _provider_payload(payload)
     database.execute(
         """INSERT INTO local_ai_providers
@@ -40,7 +41,7 @@ def add_local_ai_provider(payload: dict = Body(...)):
 
 
 @router.put("/providers/{provider_id}")
-def edit_local_ai_provider(provider_id: str, payload: dict = Body(...)):
+def edit_local_ai_provider(provider_id: str, payload: dict = Body(...), admin: dict = Depends(require_admin)):
     current = get_provider(provider_id)
     merged = {
         "name": payload.get("name", current["name"]),
@@ -60,7 +61,7 @@ def edit_local_ai_provider(provider_id: str, payload: dict = Body(...)):
 
 
 @router.delete("/providers/{provider_id}", status_code=204)
-def remove_local_ai_provider(provider_id: str):
+def remove_local_ai_provider(provider_id: str, admin: dict = Depends(require_admin)):
     provider = get_provider(provider_id)
     if provider["is_default"]:
         raise HTTPException(status_code=409, detail="The built-in Ollama provider cannot be deleted. You can disable it.")
@@ -73,7 +74,7 @@ def remove_local_ai_provider(provider_id: str):
 
 
 @router.post("/providers/{provider_id}/test")
-async def verify_local_ai_provider(provider_id: str):
+async def verify_local_ai_provider(provider_id: str, admin: dict = Depends(require_admin)):
     try:
         result = await test_provider(get_provider(provider_id))
         return result
