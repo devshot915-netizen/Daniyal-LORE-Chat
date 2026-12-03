@@ -715,6 +715,8 @@ class LoreWindow(QMainWindow):
         except Exception:
             pass
         ADMIN_TOKEN=""
+        self.provider_key.clear()
+        self.admin_password.clear()
         self.admin_panel.setVisible(False)
         self.admin_password.setVisible(True)
         self.admin_unlock.setVisible(True)
@@ -1167,8 +1169,6 @@ class LoreWindow(QMainWindow):
                     "Speech pattern: "+details.get("speech_pattern","") if details.get("speech_pattern") else "",
                 ]
                 item.setToolTip("\n\n".join(value for value in profile_parts if value) or "No additional profile details.")
-                if status:
-                    item.setForeground(Qt.GlobalColor.cyan)
                 self.chat_roster.addItem(item)
             if not overview.get("characters"):
                 self.chat_roster.addItem("No Character Profiles in this Plot")
