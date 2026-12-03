@@ -46,7 +46,7 @@ def edit_local_ai_provider(provider_id: str, payload: dict = Body(...)):
         "name": payload.get("name", current["name"]),
         "provider_type": payload.get("provider_type", current["provider_type"]),
         "base_url": payload.get("base_url", current["base_url"]),
-        "api_key": payload.get("api_key", current["api_key"]),
+        "api_key": payload.get("api_key") or current["api_key"],
         "enabled": payload.get("enabled", current["enabled"]),
     }
     item = _provider_payload(merged, provider_id)
