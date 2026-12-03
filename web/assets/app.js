@@ -974,6 +974,7 @@ async function sendMessage(event) {
       }
     }
     if (!answer) placeholder.remove();
+    if (!$("#memory-panel").hidden) await loadMemoryPanel();
   } catch (error) {
     placeholder.textContent = "Generation error: " + error.message;
     $("#sourcebook-status").textContent = "No response was generated. Check Ollama and model status.";
@@ -988,6 +989,157 @@ function appendMessage(role, content) {
   $("#message-list").scrollTop = $("#message-list").scrollHeight;
 }
 
+
+
+async function loadMemoryPanel() {
+  if (!state.activeChat) return;
+  const chatId = state.activeChat.id;
+  try {
+    const [memories, candidates, summary, timeline] = await Promise.all([
+      request("/api/chats/" + chatId + "/memories"),
+      request("/api/chats/" + chatId + "/memory-candidates"),
+      request("/api/chats/" + chatId + "/summary"),
+      request("/api/chats/" + chatId + "/timeline")
+    ]);
+    $("#memory-list").innerHTML = memories.length ? memories.map((item) =>
+      '<article class="memory-item"><div><strong>' + escapeHtml(item.memory_type) +
+      (item.pinned ? ' · PINNED' : '') + (item.verified ? ' · VERIFIED' : '') +
+      '</strong><p>' + escapeHtml(item.content) + '</p><small>Priority ' + item.priority +
+      ' · Confidence ' + Math.round(item.confidence * 100) + '%</small></div>' +
+      '<div class="memory-item-actions"><button data-pin-memory="' + item.id + '">' + (item.pinned ? "Unpin" : "Pin") +
+      '</button><button data-edit-memory="' + item.id + '">Edit</button><button class="danger-button" data-delete-memory="' + item.id + '">Delete</button></div></article>'
+    ).join("") : '<div class="memory-empty">No saved memories for this Chat yet.</div>';
+    $("#memory-candidates").innerHTML = candidates.length ? candidates.map((item) =>
+      '<article class="memory-item"><div><strong>' + escapeHtml(item.memory_type) +
+      ' · ' + Math.round(item.confidence * 100) + '% confidence</strong><p>' +
+      escapeHtml(item.content) + '</p><small>AI suggestion · Not saved yet</small></div>' +
+      '<div class="memory-item-actions"><button data-approve-memory="' + item.id + '">Approve</button>' +
+      '<button class="danger-button" data-discard-memory="' + item.id + '">Discard</button></div></article>'
+    ).join("") : '<div class="memory-empty">No pending suggestions. You stay in control of what becomes a memory.</div>';
+    $("#chat-summary").value = summary.content || "";
+    $("#timeline-list").innerHTML = timeline.length ? timeline.map((item) =>
+      '<article class="memory-item"><div><strong>' + escapeHtml(item.title) + '</strong><p>' +
+      escapeHtml(item.description || "") + '</p><small>' + escapeHtml(item.event_type) + '</small></div></article>'
+    ).join("") : '<div class="memory-empty">No timeline events have been recorded.</div>';
+    bindMemoryItemEvents(memories);
+  } catch (error) {
+    $("#memory-list").innerHTML = '<div class="memory-empty">' + escapeHtml(error.message) + '</div>';
+  }
+}
+
+function bindMemoryItemEvents(memories) {
+  $("[data-pin-memory]").forEach((button) => button.addEventListener("click", async () => {
+    const item = memories.find((memory) => memory.id === button.dataset.pinMemory);
+    if (!item) return;
+    try {
+      await request("/api/memories/" + item.id, {
+        method: "PUT",
+        body: JSON.stringify({ content: item.content, pinned: !item.pinned })
+      });
+      await loadMemoryPanel();
+    } catch (error) { feedback(error.message); }
+  }));
+  $("[data-edit-memory]").forEach((button) => button.addEventListener("click", async () => {
+    const item = memories.find((memory) => memory.id === button.dataset.editMemory);
+    if (!item) return;
+    const updated = prompt("Edit this memory:", item.content);
+    if (updated === null || !updated.trim()) return;
+    try {
+      await request("/api/memories/" + item.id, {
+        method: "PUT",
+        body: JSON.stringify({ content: updated.trim(), verified: true })
+      });
+      await loadMemoryPanel();
+    } catch (error) { feedback(error.message); }
+  }));
+  $("[data-delete-memory]").forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm("Delete this saved memory?")) return;
+    try {
+      await request("/api/memories/" + button.dataset.deleteMemory, { method: "DELETE" });
+      await loadMemoryPanel();
+    } catch (error) { feedback(error.message); }
+  }));
+  $("[data-approve-memory]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/memory-candidates/" + button.dataset.approveMemory + "/approve", { method: "POST" });
+      await loadMemoryPanel();
+    } catch (error) { feedback(error.message); }
+  }));
+  $("[data-discard-memory]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/memory-candidates/" + button.dataset.discardMemory, { method: "DELETE" });
+      await loadMemoryPanel();
+    } catch (error) { feedback(error.message); }
+  }));
+}
+
+async function addManualMemory() {
+  if (!state.activeChat) return;
+  const value = prompt("Write a durable story fact to remember:");
+  if (!value?.trim()) return;
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/memories", {
+      method: "POST",
+      body: JSON.stringify({
+        memory_type: "story_fact",
+        content: value.trim(),
+        priority: 75,
+        confidence: 1,
+        pinned: false,
+        verified: true
+      })
+    });
+    await loadMemoryPanel();
+  } catch (error) { feedback(error.message); }
+}
+
+async function extractMemories() {
+  if (!state.activeChat) return;
+  const button = $("#extract-memories");
+  button.disabled = true;
+  button.textContent = "Analyzing…";
+  try {
+    const result = await request("/api/chats/" + state.activeChat.id + "/memories/extract", {
+      method: "POST",
+      body: JSON.stringify({ model: $("#chat-model").value })
+    });
+    $("#sourcebook-status").textContent = result.count
+      ? result.count + " memory suggestion(s) ready for review."
+      : "No durable facts were identified in recent messages.";
+    await loadMemoryPanel();
+  } catch (error) {
+    $("#sourcebook-status").textContent = "Memory extraction failed: " + error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Suggest from Story";
+  }
+}
+
+async function saveChatSummary() {
+  if (!state.activeChat) return;
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/summary", {
+      method: "PUT",
+      body: JSON.stringify({ content: $("#chat-summary").value })
+    });
+    $("#sourcebook-status").textContent = "Rolling summary saved.";
+  } catch (error) { $("#sourcebook-status").textContent = error.message; }
+}
+
+async function addTimelineEvent() {
+  if (!state.activeChat) return;
+  const title = prompt("Timeline event title:");
+  if (!title?.trim()) return;
+  const description = prompt("Short event description:") || "";
+  try {
+    await request("/api/chats/" + state.activeChat.id + "/timeline", {
+      method: "POST",
+      body: JSON.stringify({ title: title.trim(), description, importance: 60, verified: true })
+    });
+    await loadMemoryPanel();
+  } catch (error) { feedback(error.message); }
+}
+
 function bindEvents() {
   $$("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.go)));
@@ -997,6 +1149,14 @@ function bindEvents() {
   });
   $("#plot-form").addEventListener("submit", createPlot);
   $("#message-form").addEventListener("submit", sendMessage);
+  $("#toggle-memory").addEventListener("click", async () => {
+    $("#memory-panel").hidden = !$("#memory-panel").hidden;
+    if (!$("#memory-panel").hidden) await loadMemoryPanel();
+  });
+  $("#add-memory").addEventListener("click", addManualMemory);
+  $("#extract-memories").addEventListener("click", extractMemories);
+  $("#save-chat-summary").addEventListener("click", saveChatSummary);
+  $("#add-timeline-event").addEventListener("click", addTimelineEvent);
   $("#refresh-runtime").addEventListener("click", refreshRuntime);
   $("#import-model").addEventListener("click", importLocalModel);
   $("#creator-back").addEventListener("click", () => showPage("library"));
