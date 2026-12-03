@@ -1,57 +1,88 @@
-const state = { language: localStorage.getItem("lore-language") || "en", plots: [], chats: [], models: [], activeChat: null };
+const state = {
+  language: localStorage.getItem("lore-language") || "en",
+  plots: [], chats: [], models: [], activeChat: null,
+  activePlot: null, overview: null, sections: {},
+  selectedCharacter: null, selectedProfile: null, selectedSourcebook: null,
+  selectedEntry: null, selectedEpisode: null
+};
 const translations = {};
 const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
 
 async function request(path, options = {}) {
-  const response = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+  const response = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options
+  });
   if (!response.ok) {
     let detail = response.statusText;
-    try { detail = (await response.json()).detail || detail; } catch {}
+    try {
+      const body = await response.json();
+      detail = body.detail || detail;
+    } catch {}
     throw new Error(detail);
   }
   return response.status === 204 ? null : response.json();
 }
 
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[char]));
+}
+
+function feedback(message) {
+  const node = $("#creator-feedback");
+  if (node) node.textContent = message || "";
+}
+
 function applyLanguage() {
   document.documentElement.lang = state.language;
   document.documentElement.dir = state.language === "fa" ? "rtl" : "ltr";
-  document.querySelectorAll("[data-i18n]").forEach((node) => {
+  $$("[data-i18n]").forEach((node) => {
     const key = node.dataset.i18n;
-    if (translations[state.language] && translations[state.language][key]) node.textContent = translations[state.language][key];
+    if (translations[state.language]?.[key]) node.textContent = translations[state.language][key];
   });
   $("#language-toggle").textContent = state.language === "fa" ? "English / فارسی" : "فارسی / English";
   localStorage.setItem("lore-language", state.language);
 }
 
 function showPage(name) {
-  document.querySelectorAll(".page").forEach((page) => page.classList.remove("active"));
+  $$(".page").forEach((page) => page.classList.remove("active"));
   const page = $("#page-" + name);
   if (page) page.classList.add("active");
-  document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.page === name));
-  const titles = { home: "Your stories, in one place.", create: "Create a new Plot.", chats: "Your conversations.", library: "Your world library.", settings: "Settings & runtime.", chat: "Continue your story." };
+  $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.page === name));
+  const titles = {
+    home: "Your stories, in one place.",
+    create: "Plot Creator.",
+    chats: "Your conversations.",
+    library: "Your world library.",
+    settings: "Settings & runtime.",
+    chat: "Continue your story."
+  };
   $("#page-title").textContent = titles[name] || "LORE Chat";
   if (name === "chats") loadChats();
   if (name === "library") loadPlots("#library-grid");
 }
 
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
-}
-
 function renderPlots(target) {
   const container = $(target);
+  if (!container) return;
   if (!state.plots.length) {
     container.innerHTML = '<div class="empty-state">Your library is empty. Create your first Plot to begin.</div>';
     return;
   }
   container.innerHTML = state.plots.map((plot) =>
     '<article class="plot-card" data-plot-id="' + escapeHtml(plot.id) + '" tabindex="0">' +
-    '<div class="plot-icon">✧</div><h3>' + escapeHtml(plot.title) + '</h3>' +
-    '<p>' + escapeHtml(plot.description || "A new world, waiting to unfold.") + '</p></article>'
+      '<div class="plot-icon">✧</div><h3>' + escapeHtml(plot.title) + '</h3>' +
+      '<p>' + escapeHtml(plot.description || "A new world, waiting to unfold.") + '</p>' +
+    '</article>'
   ).join("");
   container.querySelectorAll("[data-plot-id]").forEach((card) => {
-    card.addEventListener("click", () => openPlot(card.dataset.plotId));
-    card.addEventListener("keydown", (event) => { if (event.key === "Enter") openPlot(card.dataset.plotId); });
+    card.addEventListener("click", () => openCreator(card.dataset.plotId));
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") openCreator(card.dataset.plotId);
+    });
   });
 }
 
@@ -61,52 +92,615 @@ async function loadPlots(target = "#plot-grid") {
     renderPlots(target);
     if (target !== "#plot-grid") renderPlots("#plot-grid");
   } catch (error) {
-    $(target).innerHTML = '<div class="empty-state">' + escapeHtml(error.message) + '</div>';
+    if ($(target)) $(target).innerHTML = '<div class="empty-state">' + escapeHtml(error.message) + '</div>';
   }
 }
 
 async function createPlot(event) {
   event.preventDefault();
-  const feedback = $("#form-feedback");
-  feedback.textContent = "";
+  const feedbackNode = $("#form-feedback");
+  feedbackNode.textContent = "";
   try {
     const plot = await request("/api/plots", {
       method: "POST",
-      body: JSON.stringify({ title: $("#plot-title").value.trim(), description: $("#plot-description").value.trim(), prompt: $("#plot-prompt").value })
+      body: JSON.stringify({
+        title: $("#plot-title").value.trim(),
+        description: $("#plot-description").value.trim(),
+        prompt: $("#plot-prompt").value
+      })
     });
     $("#plot-form").reset();
     await loadPlots();
-    showPage("library");
-    feedback.textContent = "Saved: " + plot.title;
-  } catch (error) { feedback.textContent = error.message; }
+    await openCreator(plot.id);
+  } catch (error) {
+    feedbackNode.textContent = error.message;
+  }
 }
 
-async function openPlot(plotId) {
-  const plot = state.plots.find((item) => item.id === plotId);
-  if (!plot) return;
+async function openCreator(plotId) {
   try {
-    const results = await Promise.all([
-      request("/api/plots/" + plotId + "/episodes"),
-      request("/api/plots/" + plotId + "/chat-profiles")
+    const [plot, overview] = await Promise.all([
+      request("/api/plots/" + plotId),
+      request("/api/plots/" + plotId + "/creator-overview")
     ]);
-    const episodes = results[0];
-    const profiles = results[1];
-    const defaultEpisode = episodes.find((episode) => episode.is_default) || episodes[0] || null;
-    const profile = profiles[0] || null;
-    const newChat = await request("/api/chats?plot_id=" + encodeURIComponent(plotId), {
+    state.activePlot = plot;
+    state.overview = overview;
+    state.sections = overview.sections || {};
+    state.selectedCharacter = null;
+    state.selectedProfile = null;
+    state.selectedSourcebook = null;
+    state.selectedEntry = null;
+    state.selectedEpisode = null;
+    $("#creator-empty").hidden = true;
+    $("#creator-editor").hidden = false;
+    $("#creator-title").textContent = plot.title;
+    $("#creator-subtitle").textContent = "Private local world · " + (overview.characters?.length || 0) + " characters";
+    fillPrompt();
+    fillSectionForms();
+    renderCreatorLists();
+    selectCreatorTab("prompt");
+    showPage("create");
+  } catch (error) {
+    alert("Could not open Plot Creator: " + error.message);
+  }
+}
+
+function selectCreatorTab(name) {
+  $$(".creator-tab").forEach((button) => button.classList.toggle("active", button.dataset.creatorTab === name));
+  $$(".creator-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.creatorPanel === name));
+}
+
+function fillPrompt() {
+  const plot = state.activePlot;
+  if (!plot) return;
+  $("#edit-plot-title").value = plot.title || "";
+  $("#edit-plot-description").value = plot.description || "";
+  $("#edit-plot-prompt").value = plot.prompt || "";
+  $("#prompt-counter").textContent = ($("#edit-plot-prompt").value.length) + " / 5,400";
+  const config = state.sections.prompt || {};
+  $("#narrator-mode").value = config.narrator || "third";
+  $("#private-narrator").checked = Boolean(config.private_narrator);
+}
+
+function fillSectionForms() {
+  const style = state.sections.style || {};
+  const mapping = {
+    "style-preset": "preset", "style-pov": "point_of_view", "style-tense": "tense",
+    "style-length": "response_length", "style-balance": "balance", "style-speed": "speed",
+    "style-difficulty": "difficulty", "style-density": "description_density",
+    "style-emotion": "emotional_intensity", "style-initiative": "npc_initiative",
+    "style-twists": "plot_twist_frequency", "style-relationships": "relationship_progression",
+    "style-events": "event_frequency", "style-monologue": "internal_monologue"
+  };
+  Object.entries(mapping).forEach(([id, key]) => {
+    if (style[key] !== undefined && $("#" + id)) $("#" + id).value = style[key];
+  });
+  $$("#atmosphere-options input").forEach((input) => {
+    input.checked = (style.atmosphere || []).includes(input.value);
+  });
+  const plugins = state.sections.plugins || {};
+  $$("[data-plugin]").forEach((input) => input.checked = Boolean(plugins[input.dataset.plugin]));
+  const about = state.sections.about || {};
+  $("#about-title").value = about.title || state.activePlot.title || "";
+  $("#about-description").value = about.description || state.activePlot.description || "";
+  $("#about-genre").value = about.genre || "";
+  $("#about-tags").value = (about.tags || []).join(", ");
+  $("#about-cover").value = about.cover_image || "";
+  $("#about-credits").value = about.credits || "";
+  $("#about-visibility").value = about.visibility || "private";
+  const setup = state.sections.setup || {};
+  $("#setup-model").value = setup.model || "";
+  $("#setup-date").value = setup.start_date || "";
+  $("#setup-time").value = setup.start_time || "";
+  $("#setup-context").value = String(setup.context_length || 4096);
+  $("#setup-startup").value = setup.startup_behavior || "episode";
+  updateStylePreview();
+}
+
+function renderCreatorLists() {
+  const overview = state.overview;
+  $("#character-count").textContent = (overview.characters || []).length + " / 10";
+  $("#profile-count").textContent = (overview.chat_profiles || []).length + " / 5";
+  $("#episode-count").textContent = (overview.episodes || []).length + " / 5";
+  $("#character-list").innerHTML = (overview.characters || []).map((item) =>
+    '<button class="creator-list-item ' + (state.selectedCharacter?.id === item.id ? "active" : "") +
+    '" data-character-id="' + escapeHtml(item.id) + '"><span><strong>' + escapeHtml(item.name) +
+    '</strong><small>' + escapeHtml(item.personality || item.description || "Character Profile") +
+    '</small></span><span class="count">EDIT</span></button>'
+  ).join("") || '<div class="empty-state">No Character Profiles yet.</div>';
+  $("#chat-profile-list").innerHTML = (overview.chat_profiles || []).map((item) =>
+    '<button class="creator-list-item ' + (state.selectedProfile?.id === item.id ? "active" : "") +
+    '" data-profile-id="' + escapeHtml(item.id) + '"><span><strong>' + escapeHtml(item.name) +
+    '</strong><small>' + escapeHtml(item.role || item.description || "Player identity") +
+    '</small></span><span class="count">EDIT</span></button>'
+  ).join("") || '<div class="empty-state">No Chat Profiles yet.</div>';
+  $("#sourcebook-list").innerHTML = (overview.sourcebooks || []).map((item) =>
+    '<button class="creator-list-item ' + (state.selectedSourcebook?.id === item.id ? "active" : "") +
+    '" data-sourcebook-id="' + escapeHtml(item.id) + '"><span><strong>' + escapeHtml(item.title) +
+    '</strong><small>' + escapeHtml(item.description || "World knowledge collection") +
+    '</small></span></button>'
+  ).join("") || '<div class="empty-state">No Sourcebooks linked to this Plot.</div>';
+  $("#episode-list").innerHTML = (overview.episodes || []).map((item) =>
+    '<button class="creator-list-item ' + (state.selectedEpisode?.id === item.id ? "active" : "") +
+    '" data-episode-id="' + escapeHtml(item.id) + '"><span><strong>' + escapeHtml(item.title) +
+    '</strong><small>' + escapeHtml(item.description || "Opening scene") +
+    '</small></span><span class="count">' + (item.is_default ? "DEFAULT" : "EPISODE") + '</span></button>'
+  ).join("") || '<div class="empty-state">No Episodes yet. You can also start a Plot without an Episode.</div>';
+  const entries = currentSourcebookEntries();
+  $("#sourcebook-entry-list").innerHTML = entries.map((item) =>
+    '<button class="creator-list-item compact-entry ' + (state.selectedEntry?.id === item.id ? "active" : "") +
+    '" data-entry-id="' + escapeHtml(item.id) + '"><span><strong>' + escapeHtml(item.title) +
+    '</strong><small>' + escapeHtml(item.keywords || "") + '</small></span></button>'
+  ).join("");
+  fillSetupDropdowns();
+  bindCreatorListEvents();
+}
+
+function currentSourcebookEntries() {
+  return (state.overview?.entries || []).filter((entry) =>
+    state.selectedSourcebook && entry.sourcebook_id === state.selectedSourcebook.id
+  );
+}
+
+function bindCreatorListEvents() {
+  $$("[data-character-id]").forEach((button) => button.addEventListener("click", () => {
+    state.selectedCharacter = state.overview.characters.find((item) => item.id === button.dataset.characterId);
+    renderCreatorLists();
+    renderCharacterEditor();
+  }));
+  $$("[data-profile-id]").forEach((button) => button.addEventListener("click", () => {
+    state.selectedProfile = state.overview.chat_profiles.find((item) => item.id === button.dataset.profileId);
+    renderCreatorLists();
+    renderChatProfileEditor();
+  }));
+  $$("[data-sourcebook-id]").forEach((button) => button.addEventListener("click", async () => {
+    state.selectedSourcebook = state.overview.sourcebooks.find((item) => item.id === button.dataset.sourcebookId);
+    state.selectedEntry = null;
+    await loadSourcebookEntries();
+    renderCreatorLists();
+    renderSourcebookEditor();
+  }));
+  $$("[data-entry-id]").forEach((button) => button.addEventListener("click", () => {
+    state.selectedEntry = (state.overview.entries || []).find((item) => item.id === button.dataset.entryId);
+    renderCreatorLists();
+    renderSourcebookEditor();
+  }));
+  $$("[data-episode-id]").forEach((button) => button.addEventListener("click", () => {
+    state.selectedEpisode = state.overview.episodes.find((item) => item.id === button.dataset.episodeId);
+    renderCreatorLists();
+    renderEpisodeEditor();
+  }));
+}
+
+function fillSetupDropdowns() {
+  const profileSelect = $("#setup-profile");
+  const episodeSelect = $("#setup-episode");
+  const setup = state.sections.setup || {};
+  profileSelect.innerHTML = '<option value="">No default</option>' +
+    (state.overview.chat_profiles || []).map((item) =>
+      '<option value="' + escapeHtml(item.id) + '">' + escapeHtml(item.name) + '</option>'
+    ).join("");
+  episodeSelect.innerHTML = '<option value="">No default</option>' +
+    (state.overview.episodes || []).map((item) =>
+      '<option value="' + escapeHtml(item.id) + '">' + escapeHtml(item.title) + '</option>'
+    ).join("");
+  profileSelect.value = setup.default_chat_profile_id || "";
+  episodeSelect.value = setup.default_episode_id || "";
+  $("#setup-characters").value = (setup.default_characters || []).join(", ");
+}
+
+function renderCharacterEditor() {
+  const item = state.selectedCharacter;
+  const details = item?.details || {};
+  const values = {
+    name: item?.name || "", description: item?.description || "", appearance: item?.appearance || "",
+    personality: item?.personality || "", speech_pattern: details.speech_pattern || "",
+    behavior: details.behavior || "", background: details.background || "", backstory: details.backstory || "",
+    motivations: details.motivations || "", goals: details.goals || "", fears: details.fears || "",
+    secrets: details.secrets || "", skills: details.skills || "", weaknesses: details.weaknesses || "",
+    relationships: details.relationships || "", instructions: item?.instructions || "", notes: details.notes || ""
+  };
+  $("#character-editor").innerHTML = '<h4>' + (item ? "Edit Character Profile" : "New Character Profile") +
+    '</h4><div class="muted-note">Character profiles are NPC identities. Limit: 10 per Plot.</div>' +
+    '<div class="creator-fields-grid">' +
+    editorField("name", "Name", values.name, "input", 25) +
+    editorField("description", "Description", values.description) +
+    editorField("appearance", "Appearance", values.appearance) +
+    editorField("personality", "Personality", values.personality) +
+    editorField("speech_pattern", "Speech pattern", values.speech_pattern) +
+    editorField("behavior", "Behavior", values.behavior) +
+    editorField("background", "Background", values.background) +
+    editorField("backstory", "Backstory", values.backstory) +
+    editorField("motivations", "Motivations", values.motivations) +
+    editorField("goals", "Goals", values.goals) +
+    editorField("fears", "Fears", values.fears) +
+    editorField("secrets", "Secrets", values.secrets) +
+    editorField("skills", "Skills", values.skills) +
+    editorField("weaknesses", "Weaknesses", values.weaknesses) +
+    editorField("relationships", "Relationships", values.relationships) +
+    editorField("instructions", "Character instructions", values.instructions) +
+    editorField("notes", "Character notes", values.notes) + '</div>' +
+    '<label>Mannerism example category</label><select id="mannerism-category"><option>Greeting</option><option>Anger</option><option>Sadness</option><option>Happiness</option><option>Embarrassment</option><option>Romantic interaction</option><option>Conflict</option><option>Ordinary conversation</option><option>Actions</option><option>Dialogue formatting</option></select>' +
+    '<label>Example dialogue / actions <small>4,500 characters total per character</small></label><textarea id="mannerism-content" rows="3" placeholder="@Mira:&#10;*She gives a small nod.*&#10;Good morning."></textarea>' +
+    '<div class="editor-form-actions"><button class="primary-button" id="save-character">Save Character</button>' +
+    (item ? '<button class="danger-button" id="delete-character">Delete</button>' : '') + '</div>';
+  $("#save-character").addEventListener("click", saveCharacter);
+  if (item) $("#delete-character").addEventListener("click", deleteCharacter);
+}
+
+function editorField(key, label, value, type = "textarea", max = null) {
+  if (type === "input") return '<label>' + label + '<input data-character-field="' + key + '" maxlength="' + max + '" value="' + escapeHtml(value) + '"></label>';
+  return '<label>' + label + '<textarea data-character-field="' + key + '" rows="2">' + escapeHtml(value) + '</textarea></label>';
+}
+
+async function saveCharacter() {
+  const button = $("#save-character");
+  button.disabled = true;
+  try {
+    const data = Object.fromEntries($$("[data-character-field]").map((node) => [node.dataset.characterField, node.value]));
+    const detailKeys = ["speech_pattern","behavior","background","backstory","motivations","goals","fears","secrets","skills","weaknesses","relationships","notes"];
+    const details = Object.fromEntries(detailKeys.map((key) => [key, data[key] || ""]));
+    const base = {
+      name: data.name, description: data.description || "", appearance: data.appearance || "",
+      personality: data.personality || "", instructions: data.instructions || ""
+    };
+    let item;
+    if (state.selectedCharacter) {
+      item = await request("/api/characters/" + state.selectedCharacter.id, { method: "PUT", body: JSON.stringify(base) });
+    } else {
+      item = await request("/api/plots/" + state.activePlot.id + "/characters", { method: "POST", body: JSON.stringify(base) });
+    }
+    await request("/api/characters/" + item.id + "/details", { method: "PUT", body: JSON.stringify(details) });
+    const mannerism = $("#mannerism-content").value.trim();
+    if (mannerism) {
+      await request("/api/characters/" + item.id + "/mannerisms", {
+        method: "POST",
+        body: JSON.stringify({ category: $("#mannerism-category").value, content: mannerism })
+      });
+    }
+    await reloadCreator();
+    state.selectedCharacter = state.overview.characters.find((entry) => entry.id === item.id);
+    renderCreatorLists();
+    renderCharacterEditor();
+    feedback("Character Profile saved.");
+  } catch (error) { feedback(error.message); }
+  finally { button.disabled = false; }
+}
+
+async function deleteCharacter() {
+  if (!state.selectedCharacter || !confirm("Delete this Character Profile and its associated examples?")) return;
+  try {
+    await request("/api/characters/" + state.selectedCharacter.id, { method: "DELETE" });
+    state.selectedCharacter = null;
+    await reloadCreator();
+    renderCreatorLists();
+    $("#character-editor").innerHTML = '<div class="muted-note">Select a character or add a new one.</div>';
+    feedback("Character deleted.");
+  } catch (error) { feedback(error.message); }
+}
+
+function renderChatProfileEditor() {
+  const item = state.selectedProfile;
+  const values = {
+    name: item?.name || "", description: item?.description || "", appearance: item?.appearance || "",
+    personality: item?.personality || "", role: item?.role || "", instructions: item?.instructions || ""
+  };
+  $("#chat-profile-editor").innerHTML = '<h4>' + (item ? "Edit Chat Profile" : "New Chat Profile") +
+    '</h4><div class="muted-note">This is the player-side identity, separate from NPC profiles. Limit: 5 per Plot.</div>' +
+    editorField("profile-name", "Name", values.name, "input", 40) +
+    editorField("profile-description", "Description", values.description) +
+    editorField("profile-appearance", "Appearance", values.appearance) +
+    editorField("profile-personality", "Personality", values.personality) +
+    editorField("profile-role", "Role in the Plot", values.role) +
+    editorField("profile-instructions", "Additional profile instructions", values.instructions) +
+    '<div class="editor-form-actions"><button class="primary-button" id="save-profile">Save Chat Profile</button>' +
+    (item ? '<button class="danger-button" id="delete-profile">Delete</button>' : '') + '</div>';
+  $("#save-profile").addEventListener("click", saveChatProfile);
+  if (item) $("#delete-profile").addEventListener("click", deleteChatProfile);
+}
+
+async function saveChatProfile() {
+  try {
+    const data = {
+      name: $('[data-character-field="profile-name"]').value,
+      description: $('[data-character-field="profile-description"]').value,
+      appearance: $('[data-character-field="profile-appearance"]').value,
+      personality: $('[data-character-field="profile-personality"]').value,
+      role: $('[data-character-field="profile-role"]').value,
+      instructions: $('[data-character-field="profile-instructions"]').value
+    };
+    let item;
+    if (state.selectedProfile) {
+      item = await request("/api/chat-profiles/" + state.selectedProfile.id, { method: "PUT", body: JSON.stringify(data) });
+    } else {
+      item = await request("/api/plots/" + state.activePlot.id + "/chat-profiles", { method: "POST", body: JSON.stringify(data) });
+    }
+    await reloadCreator();
+    state.selectedProfile = state.overview.chat_profiles.find((entry) => entry.id === item.id);
+    renderCreatorLists();
+    renderChatProfileEditor();
+    feedback("Chat Profile saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function deleteChatProfile() {
+  if (!state.selectedProfile || !confirm("Delete this player Chat Profile?")) return;
+  try {
+    await request("/api/chat-profiles/" + state.selectedProfile.id, { method: "DELETE" });
+    state.selectedProfile = null;
+    await reloadCreator();
+    renderCreatorLists();
+    $("#chat-profile-editor").innerHTML = '<div class="muted-note">Select a Chat Profile or add a new one.</div>';
+    feedback("Chat Profile deleted.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function loadSourcebookEntries() {
+  state.overview.entries = await request("/api/plots/" + state.activePlot.id + "/sourcebook-entries");
+}
+
+async function renderSourcebookEditor() {
+  const item = state.selectedSourcebook;
+  if (!item) {
+    $("#sourcebook-editor").innerHTML = '<div class="muted-note">Select a Sourcebook or create one to add world knowledge.</div>';
+    return;
+  }
+  const entries = currentSourcebookEntries();
+  const entry = state.selectedEntry;
+  $("#sourcebook-editor").innerHTML =
+    '<h4>' + escapeHtml(item.title) + '</h4><label>Sourcebook description</label>' +
+    '<textarea id="sourcebook-description" rows="2">' + escapeHtml(item.description || "") + '</textarea>' +
+    '<div class="editor-form-actions"><button class="secondary-button" id="save-sourcebook">Save Sourcebook</button></div>' +
+    '<hr class="creator-rule"><h4>' + (entry ? "Edit Entry" : "New Sourcebook Entry") + '</h4>' +
+    '<label>Entry title</label><input id="entry-title" value="' + escapeHtml(entry?.title || "") + '">' +
+    '<label>Trigger keywords <small>Up to five, comma-separated</small></label><input id="entry-keywords" value="' + escapeHtml(entry ? JSON.parse(entry.keywords || "[]").join(", ") : "") + '">' +
+    '<label>Category</label><select id="entry-category">' + ["World Rules","History","Locations","Nations","Kingdoms","Families","Factions","Species","Magic","Technologies","Relationships","Important Events","Secrets","Custom"].map((name) => '<option' + (entry?.category === name ? " selected" : "") + '>' + name + '</option>').join("") + '</select>' +
+    '<label>Content</label><textarea id="entry-content" rows="6">' + escapeHtml(entry?.content || "") + '</textarea>' +
+    '<label>Priority (0–100)</label><input type="number" id="entry-priority" min="0" max="100" value="' + (entry?.priority ?? 50) + '">' +
+    '<label class="check-line"><input id="entry-enabled" type="checkbox" ' + (entry?.enabled === 0 ? "" : "checked") + '> Enabled</label>' +
+    '<label class="check-line"><input id="entry-always" type="checkbox" ' + (entry?.always_active ? "checked" : "") + '> Always active</label>' +
+    '<label class="check-line"><input id="entry-case" type="checkbox" ' + (entry?.case_sensitive ? "checked" : "") + '> Case sensitive</label>' +
+    '<label class="check-line"><input id="entry-whole" type="checkbox" ' + (entry?.whole_word ? "checked" : "") + '> Whole-word matching</label>' +
+    '<div class="editor-form-actions"><button class="primary-button" id="save-entry">Save Entry</button>' +
+    (entry ? '<button class="secondary-button" id="new-entry">New Entry</button><button class="danger-button" id="delete-entry">Delete Entry</button>' : '') + '</div>';
+  $("#save-sourcebook").addEventListener("click", saveSourcebook);
+  $("#save-entry").addEventListener("click", saveSourcebookEntry);
+  if (entry) {
+    $("#new-entry").addEventListener("click", () => { state.selectedEntry = null; renderCreatorLists(); renderSourcebookEditor(); });
+    $("#delete-entry").addEventListener("click", deleteSourcebookEntry);
+  }
+}
+
+async function saveSourcebook() {
+  feedback("Sourcebook metadata is read-only in this foundation; its entries remain editable.");
+}
+
+async function saveSourcebookEntry() {
+  try {
+    const keywords = $("#entry-keywords").value.split(",").map((value) => value.trim()).filter(Boolean);
+    if (keywords.length > 5) throw new Error("Please use no more than five trigger keywords.");
+    const data = {
+      title: $("#entry-title").value.trim(), keywords, category: $("#entry-category").value,
+      content: $("#entry-content").value, priority: Number($("#entry-priority").value),
+      enabled: $("#entry-enabled").checked, always_active: $("#entry-always").checked,
+      case_sensitive: $("#entry-case").checked, whole_word: $("#entry-whole").checked
+    };
+    let saved;
+    if (state.selectedEntry) {
+      saved = await request("/api/sourcebook-entries/" + state.selectedEntry.id, { method: "PUT", body: JSON.stringify(data) });
+    } else {
+      saved = await request("/api/sourcebooks/" + state.selectedSourcebook.id + "/entries", { method: "POST", body: JSON.stringify(data) });
+    }
+    await reloadCreator();
+    await loadSourcebookEntries();
+    state.selectedEntry = state.overview.entries.find((entry) => entry.id === saved.id) || null;
+    renderCreatorLists();
+    await renderSourcebookEditor();
+    feedback("Sourcebook entry saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function deleteSourcebookEntry() {
+  if (!state.selectedEntry || !confirm("Delete this Sourcebook entry?")) return;
+  try {
+    await request("/api/sourcebook-entries/" + state.selectedEntry.id, { method: "DELETE" });
+    state.selectedEntry = null;
+    await reloadCreator();
+    await loadSourcebookEntries();
+    renderCreatorLists();
+    renderSourcebookEditor();
+    feedback("Sourcebook entry deleted.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function addSourcebook() {
+  const title = prompt("Name this Sourcebook:");
+  if (!title?.trim()) return;
+  try {
+    const item = await request("/api/plots/" + state.activePlot.id + "/sourcebooks", {
+      method: "POST", body: JSON.stringify({ title: title.trim(), description: "" })
+    });
+    await reloadCreator();
+    state.selectedSourcebook = state.overview.sourcebooks.find((entry) => entry.id === item.id);
+    state.selectedEntry = null;
+    await loadSourcebookEntries();
+    renderCreatorLists();
+    renderSourcebookEditor();
+  } catch (error) { feedback(error.message); }
+}
+
+async function renderEpisodeEditor() {
+  const item = state.selectedEpisode;
+  $("#episode-editor").innerHTML =
+    '<h4>' + (item ? "Edit Episode" : "New Episode") + '</h4>' +
+    '<label>Episode title</label><input id="episode-title" maxlength="80" value="' + escapeHtml(item?.title || "") + '">' +
+    '<label>Short description</label><textarea id="episode-description" rows="2">' + escapeHtml(item?.description || "") + '</textarea>' +
+    '<label>Opening Scene <small id="episode-counter">' + (item?.opening_scene?.length || 0) + ' / 3,300</small></label>' +
+    '<textarea id="episode-opening" rows="8" maxlength="3300">' + escapeHtml(item?.opening_scene || "") + '</textarea>' +
+    '<label class="check-line"><input id="episode-default" type="checkbox" ' + (item?.is_default ? "checked" : "") + '> Default Episode</label>' +
+    '<div class="editor-form-actions"><button class="primary-button" id="save-episode">Save Episode</button>' +
+    (item ? '<button class="danger-button" id="delete-episode">Delete</button>' : '') + '</div>';
+  $("#episode-opening").addEventListener("input", () => $("#episode-counter").textContent = $("#episode-opening").value.length + " / 3,300");
+  $("#save-episode").addEventListener("click", saveEpisode);
+  if (item) $("#delete-episode").addEventListener("click", deleteEpisode);
+}
+
+async function saveEpisode() {
+  try {
+    const data = {
+      title: $("#episode-title").value.trim(),
+      description: $("#episode-description").value,
+      opening_scene: $("#episode-opening").value,
+      is_default: $("#episode-default").checked
+    };
+    const saved = state.selectedEpisode
+      ? await request("/api/episodes/" + state.selectedEpisode.id, { method: "PUT", body: JSON.stringify(data) })
+      : await request("/api/plots/" + state.activePlot.id + "/episodes", { method: "POST", body: JSON.stringify(data) });
+    await reloadCreator();
+    state.selectedEpisode = state.overview.episodes.find((entry) => entry.id === saved.id);
+    renderCreatorLists();
+    renderEpisodeEditor();
+    feedback("Episode saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function deleteEpisode() {
+  if (!state.selectedEpisode || !confirm("Delete this Episode? Existing chats will keep their messages.")) return;
+  try {
+    await request("/api/episodes/" + state.selectedEpisode.id, { method: "DELETE" });
+    state.selectedEpisode = null;
+    await reloadCreator();
+    renderCreatorLists();
+    renderEpisodeEditor();
+    feedback("Episode deleted.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function savePlotPrompt() {
+  try {
+    const data = {
+      title: $("#edit-plot-title").value.trim(),
+      description: $("#edit-plot-description").value,
+      prompt: $("#edit-plot-prompt").value
+    };
+    const plot = await request("/api/plots/" + state.activePlot.id, { method: "PUT", body: JSON.stringify(data) });
+    state.activePlot = plot;
+    await saveSection("prompt", { narrator: $("#narrator-mode").value, private_narrator: $("#private-narrator").checked });
+    $("#creator-title").textContent = plot.title;
+    await loadPlots();
+    feedback("Prompt and default narration settings saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function saveSection(name, data) {
+  const result = await request("/api/plots/" + state.activePlot.id + "/sections/" + name, {
+    method: "PUT", body: JSON.stringify(data)
+  });
+  state.sections[name] = result.data;
+  return result.data;
+}
+
+function readStyle() {
+  const get = (id) => $("#" + id).value;
+  return {
+    preset: get("style-preset"), point_of_view: get("style-pov"), tense: get("style-tense"),
+    response_length: get("style-length"), balance: get("style-balance"), speed: get("style-speed"),
+    difficulty: get("style-difficulty"), description_density: Number(get("style-density")),
+    emotional_intensity: Number(get("style-emotion")), npc_initiative: Number(get("style-initiative")),
+    plot_twist_frequency: Number(get("style-twists")), relationship_progression: Number(get("style-relationships")),
+    event_frequency: Number(get("style-events")), internal_monologue: Number(get("style-monologue")),
+    atmosphere: $$("#atmosphere-options input:checked").map((input) => input.value)
+  };
+}
+
+function updateStylePreview() {
+  const style = readStyle();
+  const text = style.response_length + " response, " + style.speed + " pacing, " +
+    style.balance + " presentation, " + style.point_of_view + " point of view. " +
+    (style.atmosphere.length ? "Atmosphere: " + style.atmosphere.join(" and ") + ". " : "") +
+    "Emotional intensity " + style.emotional_intensity + "/5; NPC initiative " + style.npc_initiative + "/5.";
+  $("#style-preview").textContent = text;
+}
+
+async function saveStyle() {
+  try {
+    const style = readStyle();
+    if (style.atmosphere.length > 2) throw new Error("Choose no more than two atmosphere tags.");
+    await saveSection("style", style);
+    feedback("Story Style saved. Prompt injection will use this configuration.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function savePlugins() {
+  try {
+    const plugins = Object.fromEntries($$("[data-plugin]").map((input) => [input.dataset.plugin, input.checked]));
+    await saveSection("plugins", plugins);
+    feedback("Plugin configuration saved for this Plot.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function saveAbout() {
+  try {
+    const data = {
+      title: $("#about-title").value, description: $("#about-description").value,
+      genre: $("#about-genre").value,
+      tags: $("#about-tags").value.split(",").map((value) => value.trim()).filter(Boolean),
+      cover_image: $("#about-cover").value, credits: $("#about-credits").value,
+      visibility: $("#about-visibility").value
+    };
+    await saveSection("about", data);
+    feedback("Plot About settings saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function saveSetup() {
+  try {
+    const data = {
+      model: $("#setup-model").value.trim(),
+      default_chat_profile_id: $("#setup-profile").value || null,
+      default_episode_id: $("#setup-episode").value || null,
+      default_characters: $("#setup-characters").value.split(",").map((value) => value.trim()).filter(Boolean),
+      start_date: $("#setup-date").value, start_time: $("#setup-time").value,
+      context_length: Number($("#setup-context").value),
+      startup_behavior: $("#setup-startup").value
+    };
+    await saveSection("setup", data);
+    feedback("Plot startup settings saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+async function reloadCreator() {
+  const overview = await request("/api/plots/" + state.activePlot.id + "/creator-overview");
+  state.overview = overview;
+  state.sections = overview.sections || {};
+}
+
+async function startStory() {
+  if (!state.activePlot) return;
+  try {
+    const setup = state.sections.setup || {};
+    const episodeId = setup.startup_behavior === "blank" ? null : setup.default_episode_id;
+    const profileId = setup.default_chat_profile_id || null;
+    const chat = await request("/api/chats?plot_id=" + encodeURIComponent(state.activePlot.id), {
       method: "POST",
       body: JSON.stringify({
-        episode_id: defaultEpisode ? defaultEpisode.id : null,
-        chat_profile_id: profile ? profile.id : null,
-        title: plot.title
+        episode_id: episodeId, chat_profile_id: profileId,
+        title: state.activePlot.title, model: setup.model || ""
       })
     });
-    state.activeChat = newChat;
-    $("#active-chat-title").textContent = plot.title;
-    await loadMessages(newChat.id);
-    showPage("chat");
+    state.activeChat = chat;
+    $("#active-chat-title").textContent = state.activePlot.title;
+    await loadMessages(chat.id);
     await refreshRuntime();
-  } catch (error) { alert(error.message); }
+    if (setup.model && state.models.some((model) => model.name === setup.model)) $("#chat-model").value = setup.model;
+    showPage("chat");
+    if (episodeId) {
+      const episode = state.overview.episodes.find((item) => item.id === episodeId);
+      if (episode?.opening_scene) {
+        $("#sourcebook-status").textContent = "Episode opening is available. The AI will use it as scene context on your first message.";
+      }
+    }
+  } catch (error) { feedback(error.message); }
 }
 
 async function loadChats() {
@@ -143,12 +737,14 @@ async function loadMessages(chatId) {
 
 async function loadModels() {
   try {
+    const previous = $("#chat-model").value;
     const response = await request("/api/ollama/status");
     state.models = response.models || [];
     const select = $("#chat-model");
     select.innerHTML = '<option value="">Select local model</option>' + state.models.map((model) =>
       '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
     ).join("");
+    if (state.models.some((model) => model.name === previous)) select.value = previous;
     $("#runtime-dot").classList.toggle("online", response.connected);
     $("#runtime-label").textContent = response.connected ? "Ollama connected" : "Ollama unavailable";
     $("#runtime-detail").textContent = response.connected ? state.models.length + " local model(s)" : "Start Ollama to chat";
@@ -184,9 +780,8 @@ async function sendMessage(event) {
   $("#sourcebook-status").textContent = "Generating locally…";
   try {
     const response = await fetch("/api/chats/" + state.activeChat.id + "/messages/stream", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: content, model: model })
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, model })
     });
     if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
     const reader = response.body.getReader();
@@ -230,13 +825,9 @@ function appendMessage(role, content) {
   $("#message-list").scrollTop = $("#message-list").scrollHeight;
 }
 
-async function init() {
-  for (const language of ["en", "fa"]) {
-    try { translations[language] = await (await fetch("/assets/locales/" + language + ".json")).json(); } catch {}
-  }
-  applyLanguage();
-  document.querySelectorAll("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
-  document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.go)));
+function bindEvents() {
+  $$("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
+  $$("[data-go]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.go)));
   $("#language-toggle").addEventListener("click", () => {
     state.language = state.language === "en" ? "fa" : "en";
     applyLanguage();
@@ -244,6 +835,51 @@ async function init() {
   $("#plot-form").addEventListener("submit", createPlot);
   $("#message-form").addEventListener("submit", sendMessage);
   $("#refresh-runtime").addEventListener("click", refreshRuntime);
+  $("#creator-back").addEventListener("click", () => showPage("library"));
+  $("#creator-start-chat").addEventListener("click", startStory);
+  $$(".creator-tab").forEach((button) => button.addEventListener("click", () => selectCreatorTab(button.dataset.creatorTab)));
+  $("#save-prompt").addEventListener("click", savePlotPrompt);
+  $("#add-character").addEventListener("click", () => {
+    if ((state.overview.characters || []).length >= 10) return feedback("This Plot already has ten Character Profiles.");
+    state.selectedCharacter = null;
+    renderCreatorLists();
+    renderCharacterEditor();
+  });
+  $("#add-chat-profile").addEventListener("click", () => {
+    if ((state.overview.chat_profiles || []).length >= 5) return feedback("This Plot already has five Chat Profiles.");
+    state.selectedProfile = null;
+    renderCreatorLists();
+    renderChatProfileEditor();
+  });
+  $("#add-sourcebook").addEventListener("click", addSourcebook);
+  $("#add-episode").addEventListener("click", () => {
+    if ((state.overview.episodes || []).length >= 5) return feedback("This Plot already has five Episodes.");
+    state.selectedEpisode = null;
+    renderCreatorLists();
+    renderEpisodeEditor();
+  });
+  $("#save-style").addEventListener("click", saveStyle);
+  $("#save-plugins").addEventListener("click", savePlugins);
+  $("#save-about").addEventListener("click", saveAbout);
+  $("#save-setup").addEventListener("click", saveSetup);
+  $("#edit-plot-prompt").addEventListener("input", () => $("#prompt-counter").textContent = $("#edit-plot-prompt").value.length + " / 5,400");
+  $("#style-preset").addEventListener("change", updateStylePreview);
+  $$("[id^=style-]").forEach((node) => node.addEventListener("input", updateStylePreview));
+  $$("#atmosphere-options input").forEach((node) => node.addEventListener("change", () => {
+    const selected = $$("#atmosphere-options input:checked");
+    if (selected.length > 2) node.checked = false;
+    updateStylePreview();
+  }));
+}
+
+async function init() {
+  for (const language of ["en", "fa"]) {
+    try {
+      translations[language] = await (await fetch("/assets/locales/" + language + ".json")).json();
+    } catch {}
+  }
+  applyLanguage();
+  bindEvents();
   await Promise.all([loadPlots(), refreshRuntime()]);
 }
 
