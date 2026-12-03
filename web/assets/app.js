@@ -1,6 +1,6 @@
 const state = {
   language: localStorage.getItem("lore-language") || "en",
-  plots: [], chats: [], models: [], activeChat: null,
+  plots: [], chats: [], models: [], providers: [], activeChat: null,
   activePlot: null, overview: null, sections: {}, includeArchivedChats: false,
   selectedCharacter: null, selectedProfile: null, selectedSourcebook: null,
   selectedEntry: null, selectedEpisode: null
@@ -1127,37 +1127,165 @@ async function manageActiveChat(action) {
 async function loadModels() {
   try {
     const previous = $("#chat-model").value;
-    const response = await request("/api/ollama/status");
+    const response = await request("/api/local-ai/status");
     state.models = response.models || [];
-    const options = '<option value="">Select local model</option>' + state.models.map((model) =>
-      '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
-    ).join("");
-    $("#chat-model").innerHTML = options;
-    $("#primary-model-setting").innerHTML = '<option value="">Choose primary model</option>' + state.models.map((model) =>
-      '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
-    ).join("");
-    $("#utility-model").innerHTML = '<option value="">Use primary model</option>' + state.models.map((model) =>
-      '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.name) + '</option>'
-    ).join("");
+    state.providers = response.providers || [];
+    const makeOptions = (placeholder) =>
+      '<option value="">' + placeholder + '</option>' + state.models.map((model) =>
+        '<option value="' + escapeHtml(model.name) + '">' + escapeHtml(model.label || model.name) + '</option>'
+      ).join("");
+    $("#chat-model").innerHTML = makeOptions("Select local model");
+    $("#primary-model-setting").innerHTML = makeOptions("Choose primary model");
+    $("#utility-model").innerHTML = makeOptions("Use primary model");
     if (state.models.some((model) => model.name === previous)) $("#chat-model").value = previous;
+
     const config = await request("/api/models/config");
     state.modelConfig = config;
-    $("#primary-model-setting").value = config.primary_model || "";
-    $("#utility-model").value = config.utility_model || "";
+    const findReference = (value) => {
+      const match = state.models.find((model) => model.name === value || model.model_id === value);
+      return match?.name || "";
+    };
+    $("#primary-model-setting").value = findReference(config.primary_model);
+    $("#utility-model").value = findReference(config.utility_model);
     $("#default-context-setting").value = String(config.default_context_length || 4096);
-    $("#runtime-dot").classList.toggle("online", response.connected);
-    $("#runtime-label").textContent = response.connected ? "Ollama connected" : "Ollama unavailable";
-    $("#runtime-detail").textContent = response.connected ? state.models.length + " local model(s)" : "Start Ollama to chat";
-    $("#ollama-details").textContent = response.connected
-      ? state.models.map((model) => model.name + " · " + (model.size ? Math.round(model.size / 1e9 * 10) / 10 + " GB" : "local model")).join("\n") || "Connected, but no model is installed."
-      : response.error || "Cannot connect to http://127.0.0.1:11434";
-    if (!$("#chat-model").value && config.primary_model && state.models.some((model) => model.name === config.primary_model)) {
-      $("#chat-model").value = config.primary_model;
+    if (!$("#chat-model").value) {
+      $("#chat-model").value = findReference(config.primary_model);
     }
+
+    const online = state.providers.filter((provider) => provider.connected);
+    $("#runtime-dot").classList.toggle("online", online.length > 0);
+    $("#runtime-label").textContent = online.length ? "Local AI connected" : "No local AI engine connected";
+    $("#runtime-detail").textContent = online.length + " of " + state.providers.length + " engine(s) online · " + state.models.length + " model(s)";
+    $("#ollama-details").textContent = state.providers.length
+      ? state.providers.map((provider) =>
+          provider.name + " · " + (provider.connected
+            ? provider.model_count + " model(s)"
+            : "Offline — " + (provider.error || "not responding"))
+        ).join("\n")
+      : "No local AI engine is configured.";
+    renderLocalProviderList();
   } catch (error) {
     $("#runtime-label").textContent = "Backend unavailable";
     $("#runtime-detail").textContent = error.message;
     $("#ollama-details").textContent = error.message;
+  }
+}
+
+function renderLocalProviderList(selectedId = $("#local-provider-list").value) {
+  const select = $("#local-provider-list");
+  if (!select) return;
+  select.innerHTML = '<option value="">Select an engine</option>' + state.providers.map((provider) =>
+    '<option value="' + escapeHtml(provider.id) + '">' +
+    escapeHtml(provider.name) + " · " + (provider.connected ? "Online" : "Offline") +
+    '</option>'
+  ).join("");
+  if (state.providers.some((provider) => provider.id === selectedId)) {
+    select.value = selectedId;
+    loadProviderIntoForm(selectedId);
+  }
+}
+
+function loadProviderIntoForm(providerId) {
+  const provider = state.providers.find((item) => item.id === providerId);
+  if (!provider) return;
+  $("#provider-name").value = provider.name || "";
+  $("#provider-type").value = provider.provider_type || "openai_compatible";
+  $("#provider-base-url").value = provider.base_url || "";
+  $("#provider-api-key").value = "";
+  $("#provider-api-key").placeholder = provider.has_api_key
+    ? "Saved locally — leave blank to keep"
+    : "Optional local token";
+  $("#provider-feedback").textContent = provider.is_default
+    ? "Built-in provider. You can edit or disable it, but it cannot be removed."
+    : "Edit this local engine connection.";
+}
+
+function resetLocalProviderForm() {
+  $("#local-provider-list").value = "";
+  $("#provider-name").value = "";
+  $("#provider-type").value = "openai_compatible";
+  $("#provider-base-url").value = "http://127.0.0.1:1234/v1";
+  $("#provider-api-key").value = "";
+  $("#provider-api-key").placeholder = "Optional local token";
+  $("#provider-preset").value = "custom";
+  $("#provider-feedback").textContent = "Enter the address of a local model server.";
+}
+
+function applyProviderPreset() {
+  const presets = {
+    ollama: { name: "Ollama", type: "ollama", url: "http://127.0.0.1:11434" },
+    lmstudio: { name: "LM Studio", type: "openai_compatible", url: "http://127.0.0.1:1234/v1" },
+    jan: { name: "Jan", type: "openai_compatible", url: "http://127.0.0.1:1337/v1" },
+    llamacpp: { name: "llama.cpp server", type: "openai_compatible", url: "http://127.0.0.1:8080/v1" },
+    custom: { name: "Local AI Server", type: "openai_compatible", url: "http://127.0.0.1:1234/v1" }
+  };
+  const preset = presets[$("#provider-preset").value];
+  if (!preset) return;
+  $("#provider-name").value = preset.name;
+  $("#provider-type").value = preset.type;
+  $("#provider-base-url").value = preset.url;
+}
+
+async function saveLocalProvider() {
+  const id = $("#local-provider-list").value;
+  const payload = {
+    name: $("#provider-name").value.trim(),
+    provider_type: $("#provider-type").value,
+    base_url: $("#provider-base-url").value.trim(),
+    api_key: $("#provider-api-key").value,
+    enabled: true
+  };
+  try {
+    const saved = await request(id ? "/api/local-ai/providers/" + id : "/api/local-ai/providers", {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(payload)
+    });
+    $("#provider-feedback").textContent = "Saved. Checking the local server…";
+    await loadModels();
+    $("#local-provider-list").value = saved.id;
+    loadProviderIntoForm(saved.id);
+    await testLocalProvider();
+  } catch (error) {
+    $("#provider-feedback").textContent = error.message;
+  }
+}
+
+async function testLocalProvider() {
+  const id = $("#local-provider-list").value;
+  if (!id) {
+    $("#provider-feedback").textContent = "Save the engine before testing it.";
+    return;
+  }
+  const button = $("#test-local-provider");
+  button.disabled = true;
+  try {
+    const result = await request("/api/local-ai/providers/" + id + "/test", { method: "POST" });
+    if (!result.success) throw new Error(result.error || "The local server did not respond.");
+    $("#provider-feedback").textContent = "Connected successfully · " + result.model_count + " model(s) available.";
+    await loadModels();
+  } catch (error) {
+    $("#provider-feedback").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deleteLocalProvider() {
+  const id = $("#local-provider-list").value;
+  if (!id) return;
+  const provider = state.providers.find((item) => item.id === id);
+  if (!provider || provider.is_default) {
+    $("#provider-feedback").textContent = "The built-in Ollama entry cannot be removed. You can edit its address.";
+    return;
+  }
+  if (!confirm("Remove this local AI connection? Model files in the other application will not be deleted.")) return;
+  try {
+    await request("/api/local-ai/providers/" + id, { method: "DELETE" });
+    resetLocalProviderForm();
+    await loadModels();
+    $("#provider-feedback").textContent = "Local AI connection removed.";
+  } catch (error) {
+    $("#provider-feedback").textContent = error.message;
   }
 }
 
@@ -2012,6 +2140,12 @@ function bindEvents() {
   $("#add-timeline-event").addEventListener("click", addTimelineEvent);
   $("#refresh-runtime").addEventListener("click", refreshRuntime);
   $("#save-model-config").addEventListener("click", saveModelConfig);
+  $("#local-provider-list").addEventListener("change", () => loadProviderIntoForm($("#local-provider-list").value));
+  $("#provider-preset").addEventListener("change", applyProviderPreset);
+  $("#new-local-provider").addEventListener("click", resetLocalProviderForm);
+  $("#save-local-provider").addEventListener("click", saveLocalProvider);
+  $("#test-local-provider").addEventListener("click", testLocalProvider);
+  $("#delete-local-provider").addEventListener("click", deleteLocalProvider);
   $("#import-model").addEventListener("click", importLocalModel);
   $("#creator-back").addEventListener("click", () => showPage("library"));
   $("#creator-start-chat").addEventListener("click", startStory);
