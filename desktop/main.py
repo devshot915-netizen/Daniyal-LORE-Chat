@@ -79,6 +79,7 @@ def record_dialog(parent, title, fields):
 
 class StreamWorker(QThread):
     token = Signal(str)
+    reset = Signal()
     complete = Signal(str)
     failed = Signal(str)
 
@@ -105,6 +106,9 @@ class StreamWorker(QThread):
                         if not line or not line.startswith("data: "):
                             continue
                         event = json.loads(line[6:])
+                        if event.get("reset"):
+                            result.clear()
+                            self.reset.emit()
                         if event.get("token"):
                             result.append(event["token"])
                             self.token.emit(event["token"])
@@ -149,6 +153,7 @@ class LoreWindow(QMainWindow):
         self.model_config = {}
         self.stream = None
         self.importer = None
+        self.stream_start_position = 0
         self.setStyleSheet("""
             QWidget { background:#111016; color:#eeeaf5; font-family:'Segoe UI'; font-size:13px; }
             QWidget#sidebar { background:#15131b; border-right:1px solid #302b3a; }
@@ -863,9 +868,11 @@ class LoreWindow(QMainWindow):
             self.load_messages();self.show_page("chat")
         except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
-    def load_messages(self):
+    def load_messages(self, exclude_latest_assistant=False):
         if not self.chat:return
         items=call_api("/api/chats/"+self.chat["id"]+"/messages")
+        if exclude_latest_assistant and items and items[-1]["role"] == "assistant":
+            items = items[:-1]
         self.chat_log.setPlainText("\n\n".join(f"[{x['role'].upper()}]\n{x['content']}" for x in items))
         self.chat_log.moveCursor(QTextCursor.MoveOperation.End)
 
@@ -876,17 +883,25 @@ class LoreWindow(QMainWindow):
         if not model:return QMessageBox.warning(self,"LORE Chat","Select a local model.")
         self.chat_input.clear()
         self.chat_log.appendPlainText(f"\n\n[USER]\n{text}\n\n[LORE]\n")
+        self.stream_start_position = len(self.chat_log.toPlainText())
         self._start_stream(text,model,False)
 
     def _start_stream(self,text,model,regenerate):
         if self.stream and self.stream.isRunning():return
         self.stream=StreamWorker(self.chat["id"],model,text,regenerate)
-        self.stream.token.connect(self.append_token);self.stream.complete.connect(self.stream_complete);self.stream.failed.connect(self.stream_failed)
+        self.stream.token.connect(self.append_token);self.stream.reset.connect(self.clear_stream_draft);self.stream.complete.connect(self.stream_complete);self.stream.failed.connect(self.stream_failed)
         self.stream.start();self.send_button.setEnabled(False);self.stop_button.setEnabled(True);self.chat_status.setText("Generating locally…")
 
     def append_token(self,token):
         cursor=self.chat_log.textCursor();cursor.movePosition(QTextCursor.MoveOperation.End);cursor.insertText(token)
         self.chat_log.setTextCursor(cursor);self.chat_log.ensureCursorVisible()
+
+    def clear_stream_draft(self):
+        cursor = self.chat_log.textCursor()
+        cursor.setPosition(min(self.stream_start_position, len(self.chat_log.toPlainText())))
+        cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        self.chat_log.setTextCursor(cursor)
 
     def stream_complete(self,text):
         self.send_button.setEnabled(True);self.stop_button.setEnabled(False)
@@ -902,6 +917,9 @@ class LoreWindow(QMainWindow):
         if not self.chat:return
         model=self.chat_model.currentText() or self.chat.get("model","")
         if not model:return QMessageBox.warning(self,"LORE Chat","Choose a model first.")
+        self.load_messages(exclude_latest_assistant=True)
+        self.chat_log.appendPlainText("\n\n[LORE]\n")
+        self.stream_start_position = len(self.chat_log.toPlainText())
         self._start_stream(None,model,True)
 
     def stop_generation(self):
