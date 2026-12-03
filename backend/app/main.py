@@ -25,6 +25,7 @@ from .schemas import ChatCreate, ChatProfileCreate, CharacterCreate, EpisodeCrea
 from .services.ollama_service import list_models, stream_chat
 from .services.prompt_builder import build_system_prompt
 from .services.memory_service import retrieve_relevant_memories
+from .services.anti_repetition import is_repetitive
 from .services.sourcebook import retrieve_entries
 
 app = FastAPI(title="LORE Chat Local API", version="0.2.0")
@@ -499,12 +500,35 @@ async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_use
         context_length = 4096
 
     async def event_stream():
-        full_response = []
         try:
+            draft_tokens = []
             async for token in stream_chat(model, model_messages, {"num_ctx": context_length}):
-                full_response.append(token)
+                draft_tokens.append(token)
+            answer = "".join(draft_tokens).strip()
+            recent_assistant = [
+                item["content"] for item in history if item["role"] == "assistant"
+            ]
+            if answer and is_repetitive(answer, recent_assistant):
+                retry_messages = model_messages + [
+                    {"role": "system", "content": (
+                        "ANTI-REPETITION RETRY: Your previous draft was too similar to recent story replies. "
+                        "Write a genuinely new continuation. Do not repeat its question, dialogue, body language, "
+                        "scene opening, closing hook, or narrative beats. Preserve all facts and user agency. "
+                        "Advance only as far as the user's turn allows."
+                    )},
+                    {"role": "assistant", "content": answer},
+                    {"role": "user", "content": "Rewrite the continuation with fresh wording and a new natural reaction."}
+                ]
+                retry_tokens = []
+                async for token in stream_chat(model, retry_messages, {"num_ctx": context_length}):
+                    retry_tokens.append(token)
+                retry_answer = "".join(retry_tokens).strip()
+                if retry_answer:
+                    answer = retry_answer
+                    draft_tokens = retry_tokens
+
+            for token in draft_tokens:
                 yield "data: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
-            answer = "".join(full_response).strip()
             if answer:
                 database.execute(
                     "INSERT INTO messages(id, chat_id, role, content) VALUES (?, ?, 'assistant', ?)",
