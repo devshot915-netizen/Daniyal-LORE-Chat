@@ -545,11 +545,14 @@ async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_use
             draft_tokens = []
             async for token in stream_chat(model, model_messages, {"num_ctx": context_length}):
                 draft_tokens.append(token)
+                yield "data: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
+
             answer = "".join(draft_tokens).strip()
             recent_assistant = [
                 item["content"] for item in history if item["role"] == "assistant"
             ]
             if answer and is_repetitive(answer, recent_assistant):
+                yield "data: " + json.dumps({"reset": True}, ensure_ascii=False) + "\n\n"
                 retry_messages = model_messages + [
                     {"role": "system", "content": (
                         "ANTI-REPETITION RETRY: Your previous draft was too similar to recent story replies. "
@@ -563,13 +566,11 @@ async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_use
                 retry_tokens = []
                 async for token in stream_chat(model, retry_messages, {"num_ctx": context_length}):
                     retry_tokens.append(token)
+                    yield "data: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
                 retry_answer = "".join(retry_tokens).strip()
                 if retry_answer:
                     answer = retry_answer
-                    draft_tokens = retry_tokens
 
-            for token in draft_tokens:
-                yield "data: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
             if answer:
                 database.execute(
                     "INSERT INTO messages(id, chat_id, role, content) VALUES (?, ?, 'assistant', ?)",
@@ -587,6 +588,7 @@ async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_use
                 ensure_ascii=False,
             ) + "\n\n"
         except (httpx.HTTPError, ValueError, RuntimeError) as error:
+            yield "data: " + json.dumps({"reset": True}, ensure_ascii=False) + "\n\n"
             yield "data: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
