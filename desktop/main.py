@@ -155,6 +155,7 @@ class LoreWindow(QMainWindow):
         self.importer = None
         self.stream_start_position = 0
         self.show_archived_chats = False
+        self.local_providers = []
         self.setStyleSheet("""
             QWidget { background:#111016; color:#eeeaf5; font-family:'Segoe UI'; font-size:13px; }
             QWidget#sidebar { background:#15131b; border-right:1px solid #302b3a; }
@@ -538,13 +539,61 @@ class LoreWindow(QMainWindow):
         layout.addLayout(actions)
 
     def _build_settings(self):
-        layout=self._page("settings","Settings & Runtime","Local Ollama connection and GGUF import. No cloud model is used.")
-        self.ollama_status=QLabel("Checking Ollama…")
+        layout=self._page("settings","Settings & Runtime","Connect multiple AI engines running locally on this computer. Cloud endpoints are blocked.")
+        self.ollama_status=QLabel("Checking local AI engines…")
         self.ollama_status.setObjectName("muted")
         layout.addWidget(self.ollama_status)
         refresh=QPushButton("Refresh Models")
         refresh.clicked.connect(self.load_models)
         layout.addWidget(refresh)
+        provider_form=QFormLayout()
+        self.provider_list=QComboBox()
+        self.provider_list.addItem("Select local engine","")
+        self.provider_list.currentIndexChanged.connect(self.load_provider_form)
+        self.provider_preset=QComboBox()
+        for label,value in [
+            ("Custom local server","custom"),
+            ("Ollama · 11434","ollama"),
+            ("LM Studio · 1234","lmstudio"),
+            ("Jan · 1337","jan"),
+            ("llama.cpp server · 8080","llamacpp"),
+        ]:
+            self.provider_preset.addItem(label,value)
+        self.provider_preset.currentIndexChanged.connect(self.apply_provider_preset)
+        self.provider_name=QLineEdit()
+        self.provider_type=QComboBox()
+        self.provider_type.addItem("Ollama native API","ollama")
+        self.provider_type.addItem("OpenAI-compatible local API","openai_compatible")
+        self.provider_url=QLineEdit("http://127.0.0.1:1234/v1")
+        self.provider_key=QLineEdit()
+        self.provider_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.provider_key.setPlaceholderText("Optional local token")
+        provider_form.addRow("Saved local engines",self.provider_list)
+        provider_form.addRow("Quick setup",self.provider_preset)
+        provider_form.addRow("Connection name",self.provider_name)
+        provider_form.addRow("API type",self.provider_type)
+        provider_form.addRow("Local server URL",self.provider_url)
+        provider_form.addRow("Local API token",self.provider_key)
+        layout.addWidget(QLabel("Local AI Engine Connections"))
+        layout.addLayout(provider_form)
+        provider_actions=QHBoxLayout()
+        new_provider=QPushButton("New")
+        new_provider.clicked.connect(self.reset_provider_form)
+        save_provider=QPushButton("Save Engine")
+        save_provider.setObjectName("primary")
+        save_provider.clicked.connect(self.save_local_provider)
+        test_provider=QPushButton("Test Connection")
+        test_provider.clicked.connect(self.test_local_provider)
+        delete_provider=QPushButton("Remove")
+        delete_provider.setObjectName("danger")
+        delete_provider.clicked.connect(self.delete_local_provider)
+        for button in (new_provider,save_provider,test_provider,delete_provider):
+            provider_actions.addWidget(button)
+        layout.addLayout(provider_actions)
+        self.provider_feedback=QLabel("Only loopback addresses on this computer are accepted.")
+        self.provider_feedback.setObjectName("muted")
+        self.provider_feedback.setWordWrap(True)
+        layout.addWidget(self.provider_feedback)
         form=QFormLayout()
         self.primary_model=QComboBox()
         self.utility_model=QComboBox()
@@ -580,6 +629,124 @@ class LoreWindow(QMainWindow):
         self.import_progress.hide()
         layout.addWidget(self.import_progress)
         layout.addStretch()
+
+    def reset_provider_form(self):
+        self.provider_list.blockSignals(True)
+        self.provider_list.setCurrentIndex(0)
+        self.provider_list.blockSignals(False)
+        self.provider_preset.setCurrentIndex(0)
+        self.provider_name.clear()
+        self.provider_type.setCurrentIndex(1)
+        self.provider_url.setText("http://127.0.0.1:1234/v1")
+        self.provider_key.clear()
+        self.provider_key.setPlaceholderText("Optional local token")
+        self.provider_feedback.setText("Enter the address of a local model server.")
+
+    def apply_provider_preset(self):
+        preset=self.provider_preset.currentData()
+        values={
+            "ollama":("Ollama","ollama","http://127.0.0.1:11434"),
+            "lmstudio":("LM Studio","openai_compatible","http://127.0.0.1:1234/v1"),
+            "jan":("Jan","openai_compatible","http://127.0.0.1:1337/v1"),
+            "llamacpp":("llama.cpp server","openai_compatible","http://127.0.0.1:8080/v1"),
+            "custom":("Local AI Server","openai_compatible","http://127.0.0.1:1234/v1"),
+        }
+        value=values.get(preset)
+        if not value:return
+        name,kind,url=value
+        self.provider_name.setText(name)
+        self.provider_type.setCurrentIndex(max(0,self.provider_type.findData(kind)))
+        self.provider_url.setText(url)
+
+    def load_provider_form(self):
+        provider_id=self.provider_list.currentData()
+        provider=next((item for item in self.local_providers if item["id"]==provider_id),None)
+        if not provider:return
+        self.provider_name.setText(provider["name"])
+        self.provider_type.setCurrentIndex(max(0,self.provider_type.findData(provider["provider_type"])))
+        self.provider_url.setText(provider["base_url"])
+        self.provider_key.clear()
+        self.provider_key.setPlaceholderText(
+            "Saved locally — leave blank to keep" if provider.get("has_api_key") else "Optional local token"
+        )
+        self.provider_feedback.setText(
+            "Built-in Ollama provider. You can edit or disable it, but it cannot be removed."
+            if provider.get("is_default") else "Edit this local engine connection."
+        )
+
+    def refresh_local_providers(self, selected_id=None):
+        online={}
+        try:
+            status=call_api("/api/local-ai/status")
+            online={item["id"]:item for item in status.get("providers",[])}
+        except Exception:
+            pass
+        self.local_providers=call_api("/api/local-ai/providers")
+        self.provider_list.blockSignals(True)
+        self.provider_list.clear()
+        self.provider_list.addItem("Select local engine","")
+        for item in self.local_providers:
+            state=online.get(item["id"],{})
+            suffix=" · Online" if state.get("connected") else " · Offline" if item["enabled"] else " · Disabled"
+            self.provider_list.addItem(item["name"]+suffix,item["id"])
+        target=selected_id or ""
+        self.provider_list.setCurrentIndex(max(0,self.provider_list.findData(target)))
+        self.provider_list.blockSignals(False)
+        if target:
+            self.load_provider_form()
+
+    def save_local_provider(self):
+        provider_id=self.provider_list.currentData()
+        payload={
+            "name":self.provider_name.text().strip(),
+            "provider_type":self.provider_type.currentData(),
+            "base_url":self.provider_url.text().strip(),
+            "api_key":self.provider_key.text(),
+            "enabled":True,
+        }
+        if not payload["name"]:
+            return QMessageBox.warning(self,"LORE Chat","Enter a connection name.")
+        try:
+            saved=call_api(
+                "/api/local-ai/providers/"+provider_id if provider_id else "/api/local-ai/providers",
+                "PUT" if provider_id else "POST",
+                payload,
+            )
+            self.provider_feedback.setText("Saved. Testing the local server…")
+            self.refresh_local_providers(saved["id"])
+            self.load_models()
+            self.test_local_provider()
+        except Exception as error:
+            self.provider_feedback.setText(str(error))
+
+    def test_local_provider(self):
+        provider_id=self.provider_list.currentData()
+        if not provider_id:
+            return QMessageBox.warning(self,"LORE Chat","Select or save a local engine first.")
+        try:
+            result=call_api("/api/local-ai/providers/"+provider_id+"/test","POST")
+            if not result.get("success"):
+                raise RuntimeError(result.get("error","The local server did not respond."))
+            self.provider_feedback.setText("Connected successfully · "+str(result["model_count"])+" model(s) available.")
+            self.load_models()
+        except Exception as error:
+            self.provider_feedback.setText(str(error))
+
+    def delete_local_provider(self):
+        provider_id=self.provider_list.currentData()
+        provider=next((item for item in self.local_providers if item["id"]==provider_id),None)
+        if not provider:return
+        if provider.get("is_default"):
+            return QMessageBox.warning(self,"LORE Chat","The built-in Ollama provider cannot be removed. You can edit it.")
+        if QMessageBox.question(self,"Remove Local Engine","Remove this connection? Model files in the other app will not be deleted.")!=QMessageBox.StandardButton.Yes:
+            return
+        try:
+            call_api("/api/local-ai/providers/"+provider_id,"DELETE")
+            self.reset_provider_form()
+            self.refresh_local_providers()
+            self.load_models()
+        except Exception as error:
+            self.provider_feedback.setText(str(error))
 
     def load_plots(self,target=None):
         target=target or self.home_plots
