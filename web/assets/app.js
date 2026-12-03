@@ -1,6 +1,8 @@
 const state = {
   language: localStorage.getItem("lore-language") || "en",
   plots: [], chats: [], models: [], providers: [], activeChat: null,
+  adminToken: sessionStorage.getItem("lore-admin-token") || null,
+  adminConfigured: false,
   activePlot: null, overview: null, sections: {}, includeArchivedChats: false,
   selectedCharacter: null, selectedProfile: null, selectedSourcebook: null,
   selectedEntry: null, selectedEpisode: null
@@ -10,10 +12,9 @@ const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 
 async function request(path, options = {}) {
-  const response = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options
-  });
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (state.adminToken) headers.Authorization = "Bearer " + state.adminToken;
+  const response = await fetch(path, { ...options, headers });
   if (!response.ok) {
     let detail = response.statusText;
     try {
@@ -1124,6 +1125,83 @@ async function manageActiveChat(action) {
   } catch (error) { $("#sourcebook-status").textContent = error.message; }
 }
 
+async function refreshAdminAccess() {
+  try {
+    const status = await request("/api/admin/status");
+    state.adminConfigured = Boolean(status.configured);
+    const authenticated = Boolean(status.authenticated && state.adminToken);
+    $("#admin-panel").hidden = !authenticated;
+    $("#admin-logout").hidden = !authenticated;
+    $("#admin-auth-action").hidden = authenticated;
+    $("#admin-password").hidden = authenticated;
+    $("#admin-auth-help").textContent = authenticated
+      ? "Administrator session active. Restricted model and engine settings are unlocked."
+      : state.adminConfigured
+        ? "Enter the administrator password to unlock model imports, engine connections and default settings."
+        : "First run: create your private administrator password. Use at least 12 characters.";
+    $("#admin-auth-action").textContent = state.adminConfigured ? "Unlock admin panel" : "Create admin password";
+    if (!authenticated && state.adminToken) {
+      state.adminToken = null;
+      sessionStorage.removeItem("lore-admin-token");
+    }
+  } catch (error) {
+    $("#admin-auth-feedback").textContent = error.message;
+  }
+}
+
+async function unlockAdminPanel() {
+  const password = $("#admin-password").value;
+  if (!password) {
+    $("#admin-auth-feedback").textContent = "Enter the administrator password.";
+    return;
+  }
+  const button = $("#admin-auth-action");
+  button.disabled = true;
+  try {
+    const status = await request("/api/admin/status");
+    state.adminConfigured = Boolean(status.configured);
+    if (!state.adminConfigured) {
+      await request("/api/admin/setup", {
+        method: "POST",
+        body: JSON.stringify({ password })
+      });
+      state.adminConfigured = true;
+    }
+    const session = await request("/api/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ password })
+    });
+    state.adminToken = session.token;
+    sessionStorage.setItem("lore-admin-token", session.token);
+    $("#admin-password").value = "";
+    $("#admin-auth-feedback").textContent = "Administrator panel unlocked for this browser session.";
+    await refreshAdminAccess();
+    await loadModels();
+    await refreshRuntime();
+  } catch (error) {
+    $("#admin-auth-feedback").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function lockAdminPanel() {
+  try {
+    if (state.adminToken) {
+      await request("/api/admin/logout", { method: "POST" });
+    }
+  } catch {}
+  state.adminToken = null;
+  sessionStorage.removeItem("lore-admin-token");
+  $("#admin-panel").hidden = true;
+  $("#admin-logout").hidden = true;
+  $("#admin-auth-action").hidden = false;
+  $("#admin-password").hidden = false;
+  $("#admin-auth-help").textContent = "Enter the administrator password to unlock model imports, engine connections and default settings.";
+  $("#admin-auth-action").textContent = "Unlock admin panel";
+  $("#admin-auth-feedback").textContent = "Administrator panel locked.";
+}
+
 async function loadModels() {
   try {
     const previous = $("#chat-model").value;
@@ -2140,6 +2218,8 @@ function bindEvents() {
   $("#add-timeline-event").addEventListener("click", addTimelineEvent);
   $("#refresh-runtime").addEventListener("click", refreshRuntime);
   $("#save-model-config").addEventListener("click", saveModelConfig);
+  $("#admin-auth-action").addEventListener("click", unlockAdminPanel);
+  $("#admin-logout").addEventListener("click", lockAdminPanel);
   $("#local-provider-list").addEventListener("change", () => loadProviderIntoForm($("#local-provider-list").value));
   $("#provider-preset").addEventListener("change", applyProviderPreset);
   $("#new-local-provider").addEventListener("click", resetLocalProviderForm);
@@ -2193,7 +2273,7 @@ async function init() {
   }
   applyLanguage();
   bindEvents();
-  await Promise.all([loadPlots(), refreshRuntime()]);
+  await Promise.all([loadPlots(), refreshRuntime(), refreshAdminAccess()]);
 }
 
 init();
