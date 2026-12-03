@@ -1398,19 +1398,46 @@ async function importLocalModel() {
   const button = $("#import-model");
   const status = $("#import-feedback");
   const ggufPath = $("#gguf-path").value.trim();
+  const file = $("#gguf-file").files[0];
   const modelTag = $("#gguf-tag").value.trim();
-  if (!ggufPath || !modelTag) {
-    status.textContent = "Enter the existing GGUF path and a model tag.";
+  if ((!ggufPath && !file) || !modelTag) {
+    status.textContent = "Choose a model file or enter its local path, and provide a model tag.";
+    return;
+  }
+  if (!state.adminToken) {
+    status.textContent = "Unlock the Administrator panel before importing a model.";
     return;
   }
   button.disabled = true;
-  status.textContent = "Importing through Ollama. Large model files may take a little while…";
+  status.textContent = file
+    ? "Uploading the selected model to the local backend, then importing it into Ollama…"
+    : "Importing through Ollama. Large model files may take a little while…";
   try {
-    const result = await request("/api/ollama/import", {
-      method: "POST",
-      body: JSON.stringify({ gguf_path: ggufPath, model_tag: modelTag })
-    });
+    let result;
+    if (file) {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("model_tag", modelTag);
+      const response = await fetch("/api/admin/models/import-upload", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + state.adminToken },
+        body: formData
+      });
+      if (!response.ok) {
+        let detail = response.statusText;
+        try { detail = (await response.json()).detail || detail; } catch {}
+        throw new Error(detail);
+      }
+      result = await response.json();
+      $("#gguf-file").value = "";
+    } else {
+      result = await request("/api/ollama/import", {
+        method: "POST",
+        body: JSON.stringify({ gguf_path: ggufPath, model_tag: modelTag })
+      });
+    }
     status.textContent = "Model imported: " + result.model;
+    await loadModels();
     await refreshRuntime();
   } catch (error) {
     status.textContent = "Import failed: " + error.message;
