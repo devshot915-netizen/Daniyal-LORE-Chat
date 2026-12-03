@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, HTTPException
 from . import database
 
 router = APIRouter(prefix="/api", tags=["creator"])
-ALLOWED_SECTIONS = {"style", "plugins", "about", "setup"}
+ALLOWED_SECTIONS = {"style", "plugins", "about", "setup", "prompt"}
 
 
 def initialize_creator_schema() -> None:
@@ -337,6 +337,29 @@ def delete_sourcebook_entry(entry_id: str):
         raise HTTPException(status_code=404, detail="Sourcebook entry not found")
     return None
 
+
+
+
+@router.put("/sourcebooks/{sourcebook_id}")
+def update_sourcebook(sourcebook_id: str, payload: dict = Body(...)):
+    sourcebook = database.fetch_one("SELECT * FROM sourcebooks WHERE id=?", (sourcebook_id,))
+    if not sourcebook:
+        raise HTTPException(status_code=404, detail="Sourcebook not found")
+    title = str(payload.get("title", sourcebook["title"])).strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Sourcebook title is required")
+    database.execute(
+        "UPDATE sourcebooks SET title=?, description=? WHERE id=?",
+        (title, str(payload.get("description", sourcebook["description"])), sourcebook_id),
+    )
+    return database.fetch_one("SELECT * FROM sourcebooks WHERE id=?", (sourcebook_id,))
+
+
+@router.delete("/sourcebooks/{sourcebook_id}", status_code=204)
+def delete_sourcebook(sourcebook_id: str):
+    if not database.execute("DELETE FROM sourcebooks WHERE id=?", (sourcebook_id,)):
+        raise HTTPException(status_code=404, detail="Sourcebook not found")
+    return None
 
 @router.post("/plots/{plot_id}/sourcebooks/{sourcebook_id}/attach", status_code=201)
 def attach_sourcebook(plot_id: str, sourcebook_id: str):
