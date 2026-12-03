@@ -953,6 +953,8 @@ async function loadMessages(chatId) {
   }).join("");
   $("#message-list").scrollTop = $("#message-list").scrollHeight;
   bindMessageActions(messages);
+  state.lastAssistantMessage = [...messages].reverse().find((item) => item.role === "assistant")?.content || "";
+  if (!$("#visual-novel-panel").hidden) renderVisualNovelDialogue(state.lastAssistantMessage);
 }
 
 function bindMessageActions(messages) {
@@ -1740,6 +1742,85 @@ async function suggestEnding() {
   finally { button.disabled = false; }
 }
 
+
+
+async function loadVisualNovel() {
+  if (!state.activeChat) return;
+  try {
+    const [overview, media] = await Promise.all([
+      request("/api/plots/" + state.activeChat.plot_id + "/creator-overview"),
+      request("/api/plots/" + state.activeChat.plot_id + "/media")
+    ]);
+    state.vnOverview = overview;
+    state.vnMedia = media;
+    state.vnCharacters = state.vnCharacters || [];
+    $("#vn-background").innerHTML = '<option value="">No background</option>' +
+      media.map((item) => '<option value="' + escapeHtml(item.url) + '">' +
+        escapeHtml(item.original_name) + ' · ' + escapeHtml(item.owner_type) + '</option>').join("");
+    $("#vn-character").innerHTML = '<option value="">Select character</option>' +
+      (overview.characters || []).map((item) =>
+        '<option value="' + escapeHtml(item.id) + '">' + escapeHtml(item.name) + '</option>'
+      ).join("");
+    renderVisualNovelCharacters();
+    renderVisualNovelDialogue(state.lastAssistantMessage || "");
+  } catch (error) {
+    $("#vn-scene-caption").textContent = error.message;
+  }
+}
+
+function renderVisualNovelDialogue(content) {
+  const text = String(content || "");
+  const line = text.split("\n").find((item) => /^@[^:]*:/.test(item.trim()));
+  if (!line) {
+    $("#vn-speaker").textContent = "Narrator";
+    $("#vn-dialogue").textContent = text || "The scene will appear here after the story begins.";
+    return;
+  }
+  const header = line.trim().match(/^@([^:]*):/);
+  const name = header?.[1] || "Narrator";
+  $("#vn-speaker").textContent = name || "Narrator";
+  $("#vn-dialogue").textContent = text.replace(line, line.replace(/^@[^:]*:\s*/, "")).trim();
+}
+
+function renderVisualNovelCharacters() {
+  const characters = state.vnCharacters || [];
+  const selected = characters.map((item) => {
+    const image = item.images?.[0]?.url;
+    if (image) return '<img class="vn-character-sprite" src="' + escapeHtml(image) + '" alt="' + escapeHtml(item.name) + '">';
+    return '<div class="vn-character-sprite vn-character-placeholder">' + escapeHtml(item.name) + '</div>';
+  }).join("");
+  $("#vn-character-layer").innerHTML = selected;
+}
+
+function addVisualNovelCharacter() {
+  const id = $("#vn-character").value;
+  if (!id) return;
+  const item = (state.vnOverview?.characters || []).find((character) => character.id === id);
+  if (!item) return;
+  state.vnCharacters = state.vnCharacters || [];
+  if (!state.vnCharacters.some((character) => character.id === item.id)) {
+    if (state.vnCharacters.length >= 3) {
+      $("#vn-scene-caption").textContent = "The stage supports up to three visible character portraits at once.";
+      return;
+    }
+    state.vnCharacters.push(item);
+  }
+  renderVisualNovelCharacters();
+}
+
+function setVisualNovelBackground() {
+  const url = $("#vn-background").value;
+  $("#vn-background-layer").style.backgroundImage = url ? 'url("' + url.replace(/"/g, "") + '")' : "";
+}
+
+function toggleVisualNovel() {
+  const page = $("#page-chat");
+  const panel = $("#visual-novel-panel");
+  panel.hidden = !panel.hidden;
+  page.classList.toggle("vn-active", !panel.hidden);
+  if (!panel.hidden) loadVisualNovel();
+}
+
 function bindEvents() {
   $$("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.go)));
@@ -1764,6 +1845,14 @@ function bindEvents() {
       await loadRuntimePlugins();
       await loadPluginCharacters();
     }
+  });
+  $("#toggle-visual-novel").addEventListener("click", toggleVisualNovel);
+  $("#vn-back-to-chat").addEventListener("click", toggleVisualNovel);
+  $("#vn-background").addEventListener("change", setVisualNovelBackground);
+  $("#vn-add-character").addEventListener("click", addVisualNovelCharacter);
+  $("#vn-remove-character").addEventListener("click", () => {
+    state.vnCharacters = [];
+    renderVisualNovelCharacters();
   });
   $("#save-info-box").addEventListener("click", saveInfoBox);
   $("#add-quest").addEventListener("click", addQuestManually);
