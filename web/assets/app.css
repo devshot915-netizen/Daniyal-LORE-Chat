@@ -19,3 +19,7 @@
 
 
 .stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.stat-tile{padding:14px;border:1px solid var(--line);border-radius:9px;background:#201c29}.stat-tile strong{display:block;color:#c5afff;font-size:22px}.stat-tile small{display:block;color:var(--muted);font-size:10px;margin-top:5px}
+
+
+.chat-toolbar{margin-left:auto;display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}.chat-toolbar .secondary-button,.chat-toolbar .danger-button{margin:0;padding:7px 9px;font-size:10px}.message-body{white-space:pre-wrap;overflow-wrap:anywhere}.message-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;padding-top:7px;border-top:1px solid #ffffff12;opacity:.62;transition:opacity .15s}.message:hover .message-actions,.message:focus-within .message-actions{opacity:1}.message-actions button{border:1px solid #514762;background:#292333;color:#cfc4e4;border-radius:6px;padding:4px 7px;font-size:9px;cursor:pointer}.message-actions button:hover{border-color:#9c80d4;color:#fff}.message-actions button.danger-button{border-color:#653d4a;background:#2c1d25;color:#e5a9b5}.chat-header{flex-wrap:wrap}.chat-header>div:nth-child(2){min-width:120px}.chat-header select{margin-left:0}.message.user .message-actions{border-color:#ffffff20}
+@media(max-width:850px){.chat-toolbar{width:100%;margin-left:0;justify-content:flex-start}.chat-toolbar button{flex:1}.chat-header select{flex:1;max-width:none}}
