@@ -17,6 +17,12 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "get_database_path", lambda: database_path)
     database.initialize_database()
     with TestClient(app) as test_client:
+        password = "Local-Provider-Test-Admin!2026"
+        setup = test_client.post("/api/admin/setup", json={"password": password})
+        assert setup.status_code == 201
+        login = test_client.post("/api/admin/login", json={"password": password})
+        assert login.status_code == 200
+        test_client.headers.update({"Authorization": "Bearer " + login.json()["token"]})
         yield test_client
 
 
