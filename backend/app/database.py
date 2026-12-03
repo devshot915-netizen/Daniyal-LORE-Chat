@@ -82,7 +82,9 @@ def get_data_dir() -> Path:
 
 
 def get_database_path() -> Path:
-    return Path(os.getenv("LORE_DB_PATH")).expanduser() if os.getenv("LORE_DB_PATH") else get_data_dir() / "lore_chat.sqlite3"
+    path = Path(os.getenv("LORE_DB_PATH")).expanduser() if os.getenv("LORE_DB_PATH") else get_data_dir() / "lore_chat.sqlite3"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def connect() -> sqlite3.Connection:
