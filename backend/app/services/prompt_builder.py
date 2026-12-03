@@ -19,7 +19,7 @@ Keep the reply proportionate to the selected response length.
 """.strip()
 
 
-def build_system_prompt(plot, characters, chat_profile, episode, sourcebook_entries, style=None, plugins=None):
+def build_system_prompt(plot, characters, chat_profile, episode, sourcebook_entries, style=None, plugins=None, memories=None, summary=None, scene_state=None, relationships=None):
     sections = [BASE_RULES, "PLOT: " + plot.get("title", "")]
     if plot.get("description"):
         sections.append("PLOT DESCRIPTION:\n" + plot["description"])
@@ -107,4 +107,25 @@ def build_system_prompt(plot, characters, chat_profile, episode, sourcebook_entr
             for entry in sourcebook_entries
         )
         sections.append("RETRIEVED SOURCEBOOK FACTS (prefer these over improvisation):\n" + facts)
+    if summary:
+        sections.append("ROLLING STORY SUMMARY (continuity reference):\n" + summary)
+    if memories:
+        facts = "\n".join(
+            "- [" + str(memory.get("memory_type", "story_fact")) + "] " + memory["content"]
+            + (" [PINNED]" if memory.get("pinned") else "")
+            for memory in memories
+        )
+        sections.append("RETRIEVED LONG-TERM MEMORIES (do not contradict verified or pinned facts):\n" + facts)
+    if relationships:
+        relationship_text = "\n".join(
+            f"{item.get('character_a_name', 'Character A')} ↔ {item.get('character_b_name', 'Character B')}: "
+            f"{item.get('relationship_type', 'Other')}; trust {item.get('trust', 50)}/100; "
+            f"affection {item.get('affection', 0)}/100; rivalry {item.get('rivalry', 0)}/100; "
+            f"respect {item.get('respect', 50)}/100; status {item.get('status', 'Unknown')}. "
+            f"History: {item.get('history', '')}"
+            for item in relationships
+        )
+        sections.append("CURRENT RELATIONSHIP STATE (evidence-based, gradual changes only):\n" + relationship_text)
+    if scene_state:
+        sections.append("CURRENT SCENE STATE (maintain continuity):\n" + str(scene_state))
     return "\n\n".join(sections)
