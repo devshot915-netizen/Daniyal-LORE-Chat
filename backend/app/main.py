@@ -239,36 +239,82 @@ async def send_message(chat_id: str, payload: UserMessageCreate):
         raise HTTPException(status_code=400, detail="Choose an installed Ollama model before sending a message")
 
     plot = database.fetch_one("SELECT * FROM plots WHERE id=?", (chat["plot_id"],))
-    characters = database.fetch_all("SELECT * FROM characters WHERE plot_id=? ORDER BY position", (chat["plot_id"],))
-    player = database.fetch_one("SELECT * FROM chat_profiles WHERE id=?", (chat["chat_profile_id"],)) if chat["chat_profile_id"] else None
-    episode = database.fetch_one("SELECT * FROM episodes WHERE id=?", (chat["episode_id"],)) if chat["episode_id"] else None
+    characters = database.fetch_all(
+        "SELECT * FROM characters WHERE plot_id=? ORDER BY position",
+        (chat["plot_id"],),
+    )
+    for character in characters:
+        detail_row = database.fetch_one(
+            "SELECT details_json FROM character_details WHERE character_id=?",
+            (character["id"],),
+        )
+        character["details"] = json.loads(detail_row["details_json"]) if detail_row else {}
+        character["mannerisms"] = database.fetch_all(
+            "SELECT category, content FROM character_mannerisms WHERE character_id=? ORDER BY created_at",
+            (character["id"],),
+        )
+
+    player = database.fetch_one(
+        "SELECT * FROM chat_profiles WHERE id=?",
+        (chat["chat_profile_id"],),
+    ) if chat["chat_profile_id"] else None
+    episode = database.fetch_one(
+        "SELECT * FROM episodes WHERE id=?",
+        (chat["episode_id"],),
+    ) if chat["episode_id"] else None
 
     database.execute(
         "INSERT INTO messages(id, chat_id, role, content) VALUES (?, ?, 'user', ?)",
         (str(uuid.uuid4()), chat_id, payload.content),
     )
-    entries = database.fetch_all(
-        """SELECT sourcebook_entries.* FROM sourcebook_entries
-        LEFT JOIN sourcebooks ON sourcebooks.id=sourcebook_entries.sourcebook_id
-        WHERE sourcebook_entries.enabled=1 AND
-        (sourcebook_entries.plot_id=? OR sourcebooks.plot_id IS NULL OR sourcebooks.plot_id=?)""",
-        (chat["plot_id"], chat["plot_id"]),
-    )
-    activated = retrieve_entries(entries, payload.content, limit=8)
-    system_prompt = build_system_prompt(plot, characters, player, episode, activated)
     history = database.fetch_all(
         "SELECT role, content FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT 20",
         (chat_id,),
     )
     history.reverse()
+    recent_context = "\n".join(item["content"] for item in history[-8:])
+
+    entries = database.fetch_all(
+        """SELECT DISTINCT sourcebook_entries.* FROM sourcebook_entries
+        LEFT JOIN sourcebooks ON sourcebooks.id=sourcebook_entries.sourcebook_id
+        LEFT JOIN plot_sourcebooks ON plot_sourcebooks.sourcebook_id=sourcebooks.id
+        WHERE sourcebook_entries.enabled=1 AND
+        (sourcebook_entries.plot_id=? OR sourcebooks.plot_id IS NULL
+         OR sourcebooks.plot_id=? OR plot_sourcebooks.plot_id=?)""",
+        (chat["plot_id"], chat["plot_id"], chat["plot_id"]),
+    )
+    activated = retrieve_entries(entries, recent_context, limit=8)
+
+    style_row = database.fetch_one(
+        "SELECT data_json FROM plot_sections WHERE plot_id=? AND section='style'",
+        (chat["plot_id"],),
+    )
+    plugins_row = database.fetch_one(
+        "SELECT data_json FROM plot_sections WHERE plot_id=? AND section='plugins'",
+        (chat["plot_id"],),
+    )
+    setup_row = database.fetch_one(
+        "SELECT data_json FROM plot_sections WHERE plot_id=? AND section='setup'",
+        (chat["plot_id"],),
+    )
+    style = json.loads(style_row["data_json"]) if style_row else {}
+    plugins = json.loads(plugins_row["data_json"]) if plugins_row else {}
+    setup = json.loads(setup_row["data_json"]) if setup_row else {}
+
+    system_prompt = build_system_prompt(
+        plot, characters, player, episode, activated, style=style, plugins=plugins
+    )
     model_messages = [{"role": "system", "content": system_prompt}] + [
         {"role": item["role"], "content": item["content"]} for item in history
     ]
+    context_length = int(setup.get("context_length", 4096))
+    if context_length not in (4096, 8192):
+        context_length = 4096
 
     async def event_stream():
         full_response = []
         try:
-            async for token in stream_chat(model, model_messages, {"num_ctx": 4096}):
+            async for token in stream_chat(model, model_messages, {"num_ctx": context_length}):
                 full_response.append(token)
                 yield "data: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
             answer = "".join(full_response).strip()
@@ -277,9 +323,15 @@ async def send_message(chat_id: str, payload: UserMessageCreate):
                     "INSERT INTO messages(id, chat_id, role, content) VALUES (?, ?, 'assistant', ?)",
                     (str(uuid.uuid4()), chat_id, answer),
                 )
-                database.execute("UPDATE chats SET model=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (model, chat_id))
+                database.execute(
+                    "UPDATE chats SET model=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (model, chat_id),
+                )
             yield "data: " + json.dumps(
-                {"done": True, "activated_sourcebook_entries": [item["title"] for item in activated]},
+                {
+                    "done": True,
+                    "activated_sourcebook_entries": [item["title"] for item in activated],
+                },
                 ensure_ascii=False,
             ) + "\n\n"
         except (httpx.HTTPError, ValueError, RuntimeError) as error:
