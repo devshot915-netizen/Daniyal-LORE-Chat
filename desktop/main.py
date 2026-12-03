@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 API = "http://127.0.0.1:8000"
+ADMIN_TOKEN = ""
 PLUGINS = {
     "Info Box": "info_box", "Quest": "quest", "Calendar & Clock": "calendar",
     "Dice Events": "dice", "Texting": "texting", "Character Diary": "diary",
@@ -24,7 +25,8 @@ PLUGINS = {
 
 def call_api(path, method="GET", data=None, params=None):
     try:
-        response = httpx.request(method, API + path, json=data, params=params, timeout=30)
+        headers = {"Authorization": "Bearer " + ADMIN_TOKEN} if ADMIN_TOKEN else {}
+        response = httpx.request(method, API + path, json=data, params=params, headers=headers, timeout=30)
         if response.status_code == 204:
             return None
         response.raise_for_status()
@@ -546,6 +548,31 @@ class LoreWindow(QMainWindow):
         refresh=QPushButton("Refresh Models")
         refresh.clicked.connect(self.load_models)
         layout.addWidget(refresh)
+        self.admin_auth_status=QLabel("Checking administrator access…")
+        self.admin_auth_status.setObjectName("muted")
+        layout.addWidget(self.admin_auth_status)
+        auth_row=QHBoxLayout()
+        self.admin_password=QLineEdit()
+        self.admin_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.admin_password.setPlaceholderText("Create a password (first run) or enter administrator password")
+        self.admin_password.setMaxLength(128)
+        self.admin_unlock=QPushButton("Unlock Admin")
+        self.admin_unlock.setObjectName("primary")
+        self.admin_unlock.clicked.connect(self.unlock_admin)
+        auth_row.addWidget(self.admin_password,1)
+        auth_row.addWidget(self.admin_unlock)
+        layout.addLayout(auth_row)
+        self.admin_panel=QWidget()
+        self.admin_panel.setVisible(False)
+        admin_layout=QVBoxLayout(self.admin_panel)
+        admin_layout.setContentsMargins(0,12,0,0)
+        admin_header=QHBoxLayout()
+        admin_header.addWidget(QLabel("RESTRICTED ADMINISTRATOR TOOLS"))
+        admin_header.addStretch()
+        admin_logout=QPushButton("Lock Admin Panel")
+        admin_logout.clicked.connect(self.lock_admin)
+        admin_header.addWidget(admin_logout)
+        admin_layout.addLayout(admin_header)
         provider_form=QFormLayout()
         self.provider_list=QComboBox()
         self.provider_list.addItem("Select local engine","")
@@ -574,8 +601,8 @@ class LoreWindow(QMainWindow):
         provider_form.addRow("API type",self.provider_type)
         provider_form.addRow("Local server URL",self.provider_url)
         provider_form.addRow("Local API token",self.provider_key)
-        layout.addWidget(QLabel("Local AI Engine Connections"))
-        layout.addLayout(provider_form)
+        admin_layout.addWidget(QLabel("Local AI Engine Connections"))
+        admin_layout.addLayout(provider_form)
         provider_actions=QHBoxLayout()
         new_provider=QPushButton("New")
         new_provider.clicked.connect(self.reset_provider_form)
@@ -589,11 +616,11 @@ class LoreWindow(QMainWindow):
         delete_provider.clicked.connect(self.delete_local_provider)
         for button in (new_provider,save_provider,test_provider,delete_provider):
             provider_actions.addWidget(button)
-        layout.addLayout(provider_actions)
+        admin_layout.addLayout(provider_actions)
         self.provider_feedback=QLabel("Only loopback addresses on this computer are accepted.")
         self.provider_feedback.setObjectName("muted")
         self.provider_feedback.setWordWrap(True)
-        layout.addWidget(self.provider_feedback)
+        admin_layout.addWidget(self.provider_feedback)
         form=QFormLayout()
         self.primary_model=QComboBox()
         self.utility_model=QComboBox()
@@ -602,10 +629,10 @@ class LoreWindow(QMainWindow):
         form.addRow("Primary Story Model",self.primary_model)
         form.addRow("Utility Model",self.utility_model)
         form.addRow("Default Context",self.context_setting)
-        layout.addLayout(form)
+        admin_layout.addLayout(form)
         save=QPushButton("Save Model Slots")
         save.clicked.connect(self.save_model_settings)
-        layout.addWidget(save)
+        admin_layout.addWidget(save)
         path_row=QHBoxLayout()
         self.model_path=QLineEdit()
         self.model_path.setPlaceholderText("Existing GGUF path…")
@@ -613,8 +640,8 @@ class LoreWindow(QMainWindow):
         browse.clicked.connect(self.browse_model)
         path_row.addWidget(self.model_path,1)
         path_row.addWidget(browse)
-        layout.addWidget(QLabel("Import an existing GGUF model"))
-        layout.addLayout(path_row)
+        admin_layout.addWidget(QLabel("Import an existing GGUF model"))
+        admin_layout.addLayout(path_row)
         tag_row=QHBoxLayout()
         self.model_tag=QLineEdit("qwen3-4b-lore")
         import_button=QPushButton("Import Model")
@@ -623,12 +650,67 @@ class LoreWindow(QMainWindow):
         tag_row.addWidget(QLabel("Ollama tag"))
         tag_row.addWidget(self.model_tag)
         tag_row.addWidget(import_button)
-        layout.addLayout(tag_row)
+        admin_layout.addLayout(tag_row)
         self.import_progress=QProgressBar()
         self.import_progress.setRange(0,0)
         self.import_progress.hide()
-        layout.addWidget(self.import_progress)
-        layout.addStretch()
+        admin_layout.addWidget(self.import_progress)
+        admin_layout.addStretch()
+        layout.addWidget(self.admin_panel)
+
+    def refresh_admin_status(self):
+        try:
+            status=call_api("/api/admin/status")
+            authenticated=bool(status.get("authenticated") and ADMIN_TOKEN)
+            if not authenticated and ADMIN_TOKEN:
+                global ADMIN_TOKEN
+                ADMIN_TOKEN = ""
+            configured=bool(status.get("configured"))
+            self.admin_panel.setVisible(authenticated)
+            self.admin_password.setVisible(not authenticated)
+            self.admin_unlock.setVisible(not authenticated)
+            self.admin_unlock.setText("Unlock Admin" if configured else "Create Admin Password")
+            self.admin_auth_status.setText(
+                "Administrator panel unlocked."
+                if authenticated else
+                "Administrator password is not set. Create one now (12+ characters)."
+                if not configured else
+                "Restricted settings are locked. Enter the administrator password."
+            )
+        except Exception as error:
+            self.admin_auth_status.setText(str(error))
+
+    def unlock_admin(self):
+        global ADMIN_TOKEN
+        password=self.admin_password.text()
+        if not password:
+            return QMessageBox.warning(self,"LORE Chat","Enter an administrator password.")
+        try:
+            status=call_api("/api/admin/status")
+            if not status.get("configured"):
+                call_api("/api/admin/setup","POST",{"password":password})
+            session=call_api("/api/admin/login","POST",{"password":password})
+            ADMIN_TOKEN=session["token"]
+            self.admin_password.clear()
+            self.refresh_admin_status()
+            self.refresh_local_providers()
+            self.load_models()
+        except Exception as error:
+            QMessageBox.warning(self,"LORE Chat",str(error))
+
+    def lock_admin(self):
+        global ADMIN_TOKEN
+        try:
+            if ADMIN_TOKEN:
+                call_api("/api/admin/logout","POST",{})
+        except Exception:
+            pass
+        ADMIN_TOKEN=""
+        self.admin_panel.setVisible(False)
+        self.admin_password.setVisible(True)
+        self.admin_unlock.setVisible(True)
+        self.admin_auth_status.setText("Administrator panel locked.")
+        self.admin_unlock.setText("Unlock Admin")
 
     def reset_provider_form(self):
         self.provider_list.blockSignals(True)
