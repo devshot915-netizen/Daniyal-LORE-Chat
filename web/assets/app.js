@@ -808,6 +808,31 @@ async function loadModels() {
 
 async function refreshRuntime() { await loadModels(); }
 
+async function importLocalModel() {
+  const button = $("#import-model");
+  const status = $("#import-feedback");
+  const ggufPath = $("#gguf-path").value.trim();
+  const modelTag = $("#gguf-tag").value.trim();
+  if (!ggufPath || !modelTag) {
+    status.textContent = "Enter the existing GGUF path and a model tag.";
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "Importing through Ollama. Large model files may take a little while…";
+  try {
+    const result = await request("/api/ollama/import", {
+      method: "POST",
+      body: JSON.stringify({ gguf_path: ggufPath, model_tag: modelTag })
+    });
+    status.textContent = "Model imported: " + result.model;
+    await refreshRuntime();
+  } catch (error) {
+    status.textContent = "Import failed: " + error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function sendMessage(event) {
   event.preventDefault();
   if (!state.activeChat) return;
@@ -883,6 +908,7 @@ function bindEvents() {
   $("#plot-form").addEventListener("submit", createPlot);
   $("#message-form").addEventListener("submit", sendMessage);
   $("#refresh-runtime").addEventListener("click", refreshRuntime);
+  $("#import-model").addEventListener("click", importLocalModel);
   $("#creator-back").addEventListener("click", () => showPage("library"));
   $("#creator-start-chat").addEventListener("click", startStory);
   $$(".creator-tab").forEach((button) => button.addEventListener("click", () => selectCreatorTab(button.dataset.creatorTab)));
