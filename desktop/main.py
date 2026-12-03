@@ -659,11 +659,11 @@ class LoreWindow(QMainWindow):
         layout.addWidget(self.admin_panel)
 
     def refresh_admin_status(self):
+        global ADMIN_TOKEN
         try:
             status=call_api("/api/admin/status")
             authenticated=bool(status.get("authenticated") and ADMIN_TOKEN)
             if not authenticated and ADMIN_TOKEN:
-                global ADMIN_TOKEN
                 ADMIN_TOKEN = ""
             configured=bool(status.get("configured"))
             self.admin_panel.setVisible(authenticated)
@@ -1288,6 +1288,7 @@ class LoreWindow(QMainWindow):
             )
             self.runtime.setText("Local API connected · "+str(connected)+" local engine(s) online")
             self.refresh_local_providers(status, selected_provider)
+            self.refresh_admin_status()
             if self.chat is not None:
                 self._fill_model_combo(self.chat_model,self.chat.get("model") or self.model_config.get("primary_model",""))
         except Exception as error:
