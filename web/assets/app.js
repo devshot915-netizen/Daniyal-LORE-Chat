@@ -935,10 +935,162 @@ async function loadChats() {
 
 async function loadMessages(chatId) {
   const messages = await request("/api/chats/" + chatId + "/messages");
-  $("#message-list").innerHTML = messages.map((message) =>
-    '<div class="message ' + escapeHtml(message.role) + '">' + escapeHtml(message.content) + '</div>'
-  ).join("");
+  const latestUserId = [...messages].reverse().find((message) => message.role === "user")?.id;
+  const latestAssistantId = [...messages].reverse().find((message) => message.role === "assistant")?.id;
+  $("#message-list").innerHTML = messages.map((message) => {
+    const actions = [
+      '<button data-message-copy="' + escapeHtml(message.id) + '">Copy</button>',
+      '<button data-message-bookmark="' + escapeHtml(message.id) + '">' + (message.bookmarked ? "Unbookmark" : "Bookmark") + '</button>',
+      '<button data-message-edit="' + escapeHtml(message.id) + '">Edit</button>',
+      '<button data-message-branch="' + escapeHtml(message.id) + '">Branch</button>',
+      '<button class="danger-button" data-message-delete="' + escapeHtml(message.id) + '">Delete</button>'
+    ];
+    if (message.role === "assistant" && message.id === latestAssistantId) actions.push('<button data-message-regenerate>Regenerate</button>');
+    if (message.role === "user" && message.id === latestUserId) actions.push('<button data-message-regenerate>Regenerate response</button>');
+    return '<article class="message ' + escapeHtml(message.role) + '" data-message-id="' + escapeHtml(message.id) + '">' +
+      '<div class="message-body">' + escapeHtml(message.content) + '</div>' +
+      '<div class="message-actions">' + actions.join("") + '</div></article>';
+  }).join("");
   $("#message-list").scrollTop = $("#message-list").scrollHeight;
+  bindMessageActions(messages);
+}
+
+function bindMessageActions(messages) {
+  $$("[data-message-copy]").forEach((button) => button.addEventListener("click", async () => {
+    const item = messages.find((message) => message.id === button.dataset.messageCopy);
+    if (!item) return;
+    try {
+      await navigator.clipboard.writeText(item.content);
+      $("#sourcebook-status").textContent = "Message copied.";
+    } catch { $("#sourcebook-status").textContent = "Clipboard access was denied by the browser."; }
+  }));
+  $$("[data-message-bookmark]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/chats/" + state.activeChat.id + "/messages/" + button.dataset.messageBookmark + "/bookmark", { method: "POST" });
+      await loadMessages(state.activeChat.id);
+    } catch (error) { $("#sourcebook-status").textContent = error.message; }
+  }));
+  $$("[data-message-edit]").forEach((button) => button.addEventListener("click", async () => {
+    const item = messages.find((message) => message.id === button.dataset.messageEdit);
+    if (!item) return;
+    const updated = prompt("Edit message:", item.content);
+    if (updated === null || !updated.trim()) return;
+    try {
+      await request("/api/messages/" + item.id, {
+        method: "PUT",
+        body: JSON.stringify({ content: updated.trim(), truncate_after: item.role === "user" })
+      });
+      if (item.role === "user") await regenerateCurrentChat();
+      else await loadMessages(state.activeChat.id);
+    } catch (error) { $("#sourcebook-status").textContent = error.message; }
+  }));
+  $$("[data-message-delete]").forEach((button) => button.addEventListener("click", async () => {
+    if (!confirm("Delete this message?")) return;
+    try {
+      await request("/api/messages/" + button.dataset.messageDelete, { method: "DELETE" });
+      await loadMessages(state.activeChat.id);
+    } catch (error) { $("#sourcebook-status").textContent = error.message; }
+  }));
+  $$("[data-message-branch]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      const result = await request("/api/chats/" + state.activeChat.id + "/branch", {
+        method: "POST", body: JSON.stringify({ message_id: button.dataset.messageBranch })
+      });
+      state.activeChat = result;
+      $("#active-chat-title").textContent = result.title;
+      await loadMessages(result.id);
+      $("#sourcebook-status").textContent = "A new independent story branch has been created.";
+    } catch (error) { $("#sourcebook-status").textContent = error.message; }
+  }));
+  $$("[data-message-regenerate]").forEach((button) => button.addEventListener("click", regenerateCurrentChat));
+}
+
+async function streamResponse(response, placeholder) {
+  if (!response.ok) {
+    let detail = response.statusText;
+    try { detail = (await response.json()).detail || detail; } catch {}
+    throw new Error(detail);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let answer = "";
+  while (true) {
+    const result = await reader.read();
+    if (result.done) break;
+    buffer += decoder.decode(result.value, { stream: true });
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() || "";
+    for (const frame of frames) {
+      const line = frame.split("\n").find((part) => part.startsWith("data: "));
+      if (!line) continue;
+      const packet = JSON.parse(line.slice(6));
+      if (packet.token) {
+        answer += packet.token;
+        placeholder.textContent = answer;
+        $("#message-list").scrollTop = $("#message-list").scrollHeight;
+      }
+      if (packet.error) throw new Error(packet.error);
+      if (packet.done) {
+        const names = packet.activated_sourcebook_entries || [];
+        $("#sourcebook-status").textContent = names.length ? "Sourcebook: " + names.join(", ") : "";
+      }
+    }
+  }
+  return answer;
+}
+
+async function regenerateCurrentChat() {
+  if (!state.activeChat) return;
+  const model = $("#chat-model").value || state.activeChat.model;
+  if (!model) {
+    $("#sourcebook-status").textContent = "Select an installed Ollama model before regenerating.";
+    return;
+  }
+  const last = $("#message-list").lastElementChild;
+  if (last?.classList.contains("assistant")) last.remove();
+  const placeholder = document.createElement("article");
+  placeholder.className = "message assistant";
+  placeholder.textContent = "Regenerating…";
+  $("#message-list").append(placeholder);
+  try {
+    const response = await fetch("/api/chats/" + state.activeChat.id + "/regenerate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model })
+    });
+    const answer = await streamResponse(response, placeholder);
+    if (!answer) placeholder.remove();
+    await loadMessages(state.activeChat.id);
+    if (!$("#memory-panel").hidden) await loadMemoryPanel();
+  } catch (error) { placeholder.textContent = "Regeneration error: " + error.message; }
+}
+
+async function manageActiveChat(action) {
+  if (!state.activeChat) return;
+  const chatId = state.activeChat.id;
+  try {
+    if (action === "rename") {
+      const title = prompt("Conversation name:", state.activeChat.title);
+      if (!title?.trim()) return;
+      const result = await request("/api/chats/" + chatId, { method: "PATCH", body: JSON.stringify({ title: title.trim() }) });
+      state.activeChat = result;
+      $("#active-chat-title").textContent = result.title;
+    } else if (action === "archive") {
+      if (!confirm("Archive this conversation?")) return;
+      await request("/api/chats/" + chatId, { method: "PATCH", body: JSON.stringify({ archived: true }) });
+      state.activeChat = null;
+      showPage("chats");
+    } else if (action === "delete") {
+      if (!confirm("Permanently delete this conversation and its private chat memories?")) return;
+      await request("/api/chats/" + chatId, { method: "DELETE" });
+      state.activeChat = null;
+      showPage("chats");
+    } else if (action === "export") {
+      const format = (prompt("Export format: txt, markdown, or json", "markdown") || "").trim().toLowerCase();
+      if (!["txt", "markdown", "json"].includes(format)) return;
+      window.location.href = "/api/chats/" + chatId + "/export?format=" + encodeURIComponent(format);
+    }
+  } catch (error) { $("#sourcebook-status").textContent = error.message; }
 }
 
 async function loadModels() {
@@ -995,16 +1147,19 @@ async function sendMessage(event) {
   event.preventDefault();
   if (!state.activeChat) return;
   const input = $("#message-input");
-  const content = input.value.trim();
-  if (!content) return;
+  const text = input.value.trim();
+  if (!text) return;
   const model = $("#chat-model").value;
   if (!model) {
     $("#sourcebook-status").textContent = "Select an installed Ollama model in the chat header first.";
     return;
   }
   input.value = "";
-  appendMessage("user", content);
-  const placeholder = document.createElement("div");
+  const userPlaceholder = document.createElement("article");
+  userPlaceholder.className = "message user";
+  userPlaceholder.textContent = text;
+  $("#message-list").append(userPlaceholder);
+  const placeholder = document.createElement("article");
   placeholder.className = "message assistant";
   placeholder.textContent = "…";
   $("#message-list").append(placeholder);
@@ -1012,36 +1167,11 @@ async function sendMessage(event) {
   try {
     const response = await fetch("/api/chats/" + state.activeChat.id + "/messages/stream", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content, model })
+      body: JSON.stringify({ content: text, model })
     });
-    if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let answer = "";
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      buffer += decoder.decode(result.value, { stream: true });
-      const frames = buffer.split("\n\n");
-      buffer = frames.pop() || "";
-      for (const frame of frames) {
-        const line = frame.split("\n").find((part) => part.startsWith("data: "));
-        if (!line) continue;
-        const packet = JSON.parse(line.slice(6));
-        if (packet.token) {
-          answer += packet.token;
-          placeholder.textContent = answer;
-          $("#message-list").scrollTop = $("#message-list").scrollHeight;
-        }
-        if (packet.error) throw new Error(packet.error);
-        if (packet.done) {
-          const names = packet.activated_sourcebook_entries || [];
-          $("#sourcebook-status").textContent = names.length ? "Sourcebook: " + names.join(", ") : "";
-        }
-      }
-    }
+    const answer = await streamResponse(response, placeholder);
     if (!answer) placeholder.remove();
+    await loadMessages(state.activeChat.id);
     if (!$("#memory-panel").hidden) await loadMemoryPanel();
   } catch (error) {
     placeholder.textContent = "Generation error: " + error.message;
@@ -1218,6 +1348,10 @@ function bindEvents() {
   $("#plot-form").addEventListener("submit", createPlot);
   $("#profile-form").addEventListener("submit", saveLocalProfile);
   $("#message-form").addEventListener("submit", sendMessage);
+  $("#rename-chat").addEventListener("click", () => manageActiveChat("rename"));
+  $("#export-chat").addEventListener("click", () => manageActiveChat("export"));
+  $("#archive-chat").addEventListener("click", () => manageActiveChat("archive"));
+  $("#delete-chat").addEventListener("click", () => manageActiveChat("delete"));
   $("#toggle-memory").addEventListener("click", async () => {
     $("#memory-panel").hidden = !$("#memory-panel").hidden;
     if (!$("#memory-panel").hidden) await loadMemoryPanel();
