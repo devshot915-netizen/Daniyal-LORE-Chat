@@ -38,11 +38,18 @@ def initialize_local_ai_schema() -> None:
             (DEFAULT_OLLAMA_ID,),
         ).fetchone()
         if not existing:
+            try:
+                default_url = normalize_base_url(
+                    "ollama",
+                    os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434"),
+                )
+            except ValueError:
+                default_url = "http://127.0.0.1:11434"
             connection.execute(
                 """INSERT INTO local_ai_providers
                 (id, name, provider_type, base_url, enabled, is_default)
                 VALUES (?, 'Ollama', 'ollama', ?, 1, 1)""",
-                (DEFAULT_OLLAMA_ID, os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")),
+                (DEFAULT_OLLAMA_ID, default_url),
             )
         connection.commit()
 
