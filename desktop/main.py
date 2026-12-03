@@ -10,7 +10,7 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPushButton, QPlainTextEdit, QProgressBar, QStackedWidget,
+    QMessageBox, QInputDialog, QPushButton, QPlainTextEdit, QProgressBar, QStackedWidget,
     QTabWidget, QVBoxLayout, QWidget, QSpinBox
 )
 
