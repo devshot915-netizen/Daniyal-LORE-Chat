@@ -86,6 +86,12 @@ def update_message(message_id: str, payload: dict = Body(...)):
     if not content or len(content) > 12000:
         raise HTTPException(status_code=422, detail="Message must contain 1–12,000 characters")
     database.execute("UPDATE messages SET content=? WHERE id=?", (content, message_id))
+    if bool(payload.get("truncate_after", False)):
+        database.execute(
+            """DELETE FROM messages WHERE chat_id=?
+            AND rowid > (SELECT rowid FROM messages WHERE id=?)""",
+            (message["chat_id"], message_id),
+        )
     return database.fetch_one("SELECT * FROM messages WHERE id=?", (message_id,))
 
 
