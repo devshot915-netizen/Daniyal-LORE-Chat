@@ -1177,7 +1177,7 @@ async function regenerateCurrentChat() {
   if (!state.activeChat) return;
   const model = $("#chat-model").value || state.activeChat.model;
   if (!model) {
-    $("#sourcebook-status").textContent = "Select an installed Ollama model before regenerating.";
+    $("#sourcebook-status").textContent = "Select an installed local AI model before regenerating.";
     return;
   }
   const last = $("#message-list").lastElementChild;
@@ -1555,7 +1555,7 @@ async function sendMessage(event) {
   if (!text) return;
   const model = $("#chat-model").value;
   if (!model) {
-    $("#sourcebook-status").textContent = "Select an installed Ollama model in the chat header first.";
+    $("#sourcebook-status").textContent = "Select an installed local AI model in the chat header first.";
     return;
   }
   input.value = "";
