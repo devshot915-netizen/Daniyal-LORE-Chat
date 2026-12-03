@@ -47,6 +47,54 @@ def on_startup() -> None:
     initialize_memory_schema()
 
 
+
+
+@app.get("/api/profile")
+def get_local_profile():
+    values = {row["key"]: row["value"] for row in database.fetch_all(
+        "SELECT key, value FROM app_settings WHERE key IN ('profile_name', 'profile_bio')"
+    )}
+    return {"name": values.get("profile_name", "Storyteller"), "bio": values.get("profile_bio", "")}
+
+
+@app.put("/api/profile")
+def save_local_profile(payload: dict):
+    name = str(payload.get("name", "Storyteller")).strip()[:40] or "Storyteller"
+    bio = str(payload.get("bio", ""))[:1000]
+    with database.connect() as connection:
+        connection.executemany(
+            """INSERT INTO app_settings(key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+            [("profile_name", name), ("profile_bio", bio)],
+        )
+        connection.commit()
+    return {"name": name, "bio": bio}
+
+
+@app.get("/api/discover")
+def get_local_discover():
+    return database.fetch_all(
+        """SELECT plots.*,
+        (SELECT COUNT(*) FROM chats WHERE chats.plot_id=plots.id) AS chat_count,
+        (SELECT COUNT(*) FROM messages JOIN chats ON chats.id=messages.chat_id
+         WHERE chats.plot_id=plots.id) AS message_count
+        FROM plots
+        ORDER BY chat_count DESC, plots.updated_at DESC"""
+    )
+
+
+@app.get("/api/creator/stats")
+def get_local_creator_stats():
+    return {
+        "plots": database.fetch_one("SELECT COUNT(*) AS count FROM plots")["count"],
+        "characters": database.fetch_one("SELECT COUNT(*) AS count FROM characters")["count"],
+        "chat_profiles": database.fetch_one("SELECT COUNT(*) AS count FROM chat_profiles")["count"],
+        "chats": database.fetch_one("SELECT COUNT(*) AS count FROM chats")["count"],
+        "messages": database.fetch_one("SELECT COUNT(*) AS count FROM messages")["count"],
+        "memories": database.fetch_one("SELECT COUNT(*) AS count FROM memories")["count"],
+    }
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "app": "LORE Chat", "database": str(database.get_database_path())}
