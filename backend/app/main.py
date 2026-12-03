@@ -360,6 +360,32 @@ def get_messages(chat_id: str):
 
 @app.post("/api/chats/{chat_id}/messages/stream")
 async def send_message(chat_id: str, payload: UserMessageCreate):
+    return await build_chat_stream(chat_id, payload, append_user=True)
+
+
+@app.post("/api/chats/{chat_id}/regenerate")
+async def regenerate_chat(chat_id: str, payload: dict = Body(default={})):
+    chat = database.fetch_one("SELECT * FROM chats WHERE id=?", (chat_id,))
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    last_user = database.fetch_one(
+        """SELECT id, content FROM messages WHERE chat_id=? AND role='user'
+        ORDER BY rowid DESC LIMIT 1""",
+        (chat_id,),
+    )
+    if not last_user:
+        raise HTTPException(status_code=400, detail="There is no user message to regenerate")
+    database.execute(
+        """DELETE FROM messages WHERE chat_id=?
+        AND rowid > (SELECT rowid FROM messages WHERE id=?)""",
+        (chat_id, last_user["id"]),
+    )
+    model = str(payload.get("model") or chat["model"] or "")
+    message = UserMessageCreate(content=last_user["content"], model=model)
+    return await build_chat_stream(chat_id, message, append_user=False)
+
+
+async def build_chat_stream(chat_id: str, payload: UserMessageCreate, append_user: bool = True):
     chat = database.fetch_one("SELECT * FROM chats WHERE id=?", (chat_id,))
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found")
@@ -392,10 +418,11 @@ async def send_message(chat_id: str, payload: UserMessageCreate):
         (chat["episode_id"],),
     ) if chat["episode_id"] else None
 
-    database.execute(
-        "INSERT INTO messages(id, chat_id, role, content) VALUES (?, ?, 'user', ?)",
-        (str(uuid.uuid4()), chat_id, payload.content),
-    )
+    if append_user:
+        database.execute(
+            "INSERT INTO messages(id, chat_id, role, content) VALUES (?, ?, 'user', ?)",
+            (str(uuid.uuid4()), chat_id, payload.content),
+        )
     history = database.fetch_all(
         "SELECT role, content FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT 20",
         (chat_id,),
