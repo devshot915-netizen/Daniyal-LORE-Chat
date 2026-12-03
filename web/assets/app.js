@@ -5,7 +5,8 @@ const state = {
   adminConfigured: false,
   activePlot: null, overview: null, sections: {}, includeArchivedChats: false,
   selectedCharacter: null, selectedProfile: null, selectedSourcebook: null,
-  selectedEntry: null, selectedEpisode: null
+  selectedEntry: null, selectedEpisode: null,
+  chatCharacters: [], chatRosterPlotId: null
 };
 const translations = {};
 const $ = (selector) => document.querySelector(selector);
@@ -959,7 +960,107 @@ async function loadChats() {
   }
 }
 
+function splitNarrativeBlocks(content) {
+  const blocks = [];
+  let speaker = "Narrator";
+  let lines = [];
+  let hasSpeakerHeader = false;
+  const push = () => {
+    const value = lines.join("\n").trim();
+    if (value) blocks.push({ speaker, content: value });
+    lines = [];
+  };
+
+  for (const line of String(content || "").split("\n")) {
+    const header = line.match(/^\s*@([^:]*):\s*(.*)$/);
+    if (header) {
+      push();
+      hasSpeakerHeader = true;
+      speaker = header[1].trim() || "Narrator";
+      if (header[2]) lines.push(header[2]);
+    } else {
+      lines.push(line);
+    }
+  }
+  push();
+  if (!blocks.length && String(content || "").trim()) {
+    return [{ speaker: "Narrator", content: String(content).trim() }];
+  }
+  if (!hasSpeakerHeader && blocks.length === 1) blocks[0].speaker = "Narrator";
+  return blocks;
+}
+
+function narrativeTextHtml(value) {
+  return escapeHtml(value).replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+}
+
+function renderSpeakerProfile(speaker) {
+  const profile = state.chatCharacters.find((item) =>
+    String(item.name || "").trim().toLocaleLowerCase() === speaker.trim().toLocaleLowerCase()
+  );
+  if (!profile) {
+    const initial = speaker.trim().slice(0, 1).toUpperCase() || "N";
+    return {
+      profile: null,
+      avatar: '<span class="speaker-avatar speaker-avatar-fallback">' + escapeHtml(initial) + '</span>',
+      profileHtml: ""
+    };
+  }
+
+  const image = profile.images?.[0]?.url;
+  const avatar = image
+    ? '<img class="speaker-avatar" src="' + escapeHtml(image) + '" alt="' + escapeHtml(profile.name) + '">'
+    : '<span class="speaker-avatar speaker-avatar-fallback">' + escapeHtml(profile.name.slice(0, 1).toUpperCase()) + '</span>';
+  const details = profile.details || {};
+  const facts = [
+    ["Description", profile.description],
+    ["Appearance", profile.appearance],
+    ["Personality", profile.personality],
+    ["Background", details.background || details.backstory],
+    ["Speech pattern", details.speech_pattern]
+  ].filter((entry) => String(entry[1] || "").trim());
+  const profileHtml = facts.length
+    ? '<details class="speaker-profile-details"><summary>Character profile</summary><div class="speaker-profile-facts">' +
+      facts.map(([label, value]) => '<div><strong>' + label + '</strong><p>' + escapeHtml(value) + '</p></div>').join("") +
+      '</div></details>'
+    : "";
+  return { profile, avatar, profileHtml };
+}
+
+function renderAssistantNarrative(content) {
+  return '<div class="narrative-sequence">' + splitNarrativeBlocks(content).map((block) => {
+    const name = block.speaker || "Narrator";
+    const speaker = renderSpeakerProfile(name);
+    const narrator = name === "Narrator";
+    return '<section class="narrative-speaker-block' + (narrator ? ' narrator-block' : '') + '">' +
+      '<header class="speaker-card">' + speaker.avatar +
+      '<div class="speaker-card-heading"><strong>' + escapeHtml(name) + '</strong>' +
+      '<span>' + (narrator ? "Scene narration" : "Character") + '</span></div>' +
+      speaker.profileHtml + '</header>' +
+      '<div class="speaker-narrative">' + narrativeTextHtml(block.content) + '</div>' +
+      '</section>';
+  }).join("") + '</div>';
+}
+
+async function loadChatCharacters(chat) {
+  if (!chat?.plot_id) {
+    state.chatCharacters = [];
+    state.chatRosterPlotId = null;
+    return;
+  }
+  if (state.chatRosterPlotId === chat.plot_id) return;
+  try {
+    const overview = await request("/api/plots/" + chat.plot_id + "/creator-overview");
+    state.chatCharacters = overview.characters || [];
+    state.chatRosterPlotId = chat.plot_id;
+  } catch {
+    state.chatCharacters = [];
+    state.chatRosterPlotId = chat.plot_id;
+  }
+}
+
 async function loadMessages(chatId) {
+  await loadChatCharacters(state.activeChat);
   const messages = await request("/api/chats/" + chatId + "/messages");
   const latestUserId = [...messages].reverse().find((message) => message.role === "user")?.id;
   const latestAssistantId = [...messages].reverse().find((message) => message.role === "assistant")?.id;
@@ -974,7 +1075,7 @@ async function loadMessages(chatId) {
     if (message.role === "assistant" && message.id === latestAssistantId) actions.push('<button data-message-regenerate>Regenerate</button>');
     if (message.role === "user" && message.id === latestUserId) actions.push('<button data-message-regenerate>Regenerate response</button>');
     return '<article class="message ' + escapeHtml(message.role) + '" data-message-id="' + escapeHtml(message.id) + '">' +
-      '<div class="message-body">' + escapeHtml(message.content) + '</div>' +
+      '<div class="message-body">' + (message.role === "assistant" ? renderAssistantNarrative(message.content) : escapeHtml(message.content)) + '</div>' +
       '<div class="message-actions">' + actions.join("") + '</div></article>';
   }).join("");
   $("#message-list").scrollTop = $("#message-list").scrollHeight;
