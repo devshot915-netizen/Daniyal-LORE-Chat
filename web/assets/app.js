@@ -464,9 +464,9 @@ async function renderSourcebookEditor() {
   const entries = currentSourcebookEntries();
   const entry = state.selectedEntry;
   $("#sourcebook-editor").innerHTML =
-    '<h4>' + escapeHtml(item.title) + '</h4><label>Sourcebook description</label>' +
-    '<textarea id="sourcebook-description" rows="2">' + escapeHtml(item.description || "") + '</textarea>' +
-    '<div class="editor-form-actions"><button class="secondary-button" id="save-sourcebook">Save Sourcebook</button></div>' +
+    '<h4>Sourcebook Settings</h4><label>Sourcebook title</label><input id="sourcebook-title" value="' + escapeHtml(item.title) + '">' +
+    '<label>Sourcebook description</label><textarea id="sourcebook-description" rows="2">' + escapeHtml(item.description || "") + '</textarea>' +
+    '<div class="editor-form-actions"><button class="secondary-button" id="save-sourcebook">Save Sourcebook</button><button class="danger-button" id="delete-sourcebook">Delete Sourcebook</button></div>' +
     '<hr class="creator-rule"><h4>' + (entry ? "Edit Entry" : "New Sourcebook Entry") + '</h4>' +
     '<label>Entry title</label><input id="entry-title" value="' + escapeHtml(entry?.title || "") + '">' +
     '<label>Trigger keywords <small>Up to five, comma-separated</small></label><input id="entry-keywords" value="' + escapeHtml(entry ? JSON.parse(entry.keywords || "[]").join(", ") : "") + '">' +
@@ -480,6 +480,7 @@ async function renderSourcebookEditor() {
     '<div class="editor-form-actions"><button class="primary-button" id="save-entry">Save Entry</button>' +
     (entry ? '<button class="secondary-button" id="new-entry">New Entry</button><button class="danger-button" id="delete-entry">Delete Entry</button>' : '') + '</div>';
   $("#save-sourcebook").addEventListener("click", saveSourcebook);
+  $("#delete-sourcebook").addEventListener("click", deleteSourcebook);
   $("#save-entry").addEventListener("click", saveSourcebookEntry);
   if (entry) {
     $("#new-entry").addEventListener("click", () => { state.selectedEntry = null; renderCreatorLists(); renderSourcebookEditor(); });
@@ -492,7 +493,7 @@ async function saveSourcebook() {
     const saved = await request("/api/sourcebooks/" + state.selectedSourcebook.id, {
       method: "PUT",
       body: JSON.stringify({
-        title: $("#sourcebook-editor h4").textContent,
+        title: $("#sourcebook-title").value.trim(),
         description: $("#sourcebook-description").value
       })
     });
@@ -502,6 +503,22 @@ async function saveSourcebook() {
     renderCreatorLists();
     renderSourcebookEditor();
     feedback("Sourcebook saved.");
+  } catch (error) { feedback(error.message); }
+}
+
+
+
+async function deleteSourcebook() {
+  if (!state.selectedSourcebook || !confirm("Delete this Sourcebook and its entries?")) return;
+  try {
+    await request("/api/sourcebooks/" + state.selectedSourcebook.id, { method: "DELETE" });
+    state.selectedSourcebook = null;
+    state.selectedEntry = null;
+    await reloadCreator();
+    state.overview.entries = [];
+    renderCreatorLists();
+    renderSourcebookEditor();
+    feedback("Sourcebook deleted.");
   } catch (error) { feedback(error.message); }
 }
 
