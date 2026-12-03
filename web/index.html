@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111016">
+  <title>LORE Chat — Your World. Your Characters. Your Stories.</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="LORE Chat home"><span class="brand-mark">L</span><span>LORE<span class="brand-muted"> CHAT</span></span></a>
+      <div class="sidebar-caption" data-i18n="workspace">WORKSPACE</div>
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav-item active" data-page="home"><span>⌂</span><span data-i18n="home">Home</span></button>
+        <button class="nav-item" data-page="create"><span>＋</span><span data-i18n="create">Create</span></button>
+        <button class="nav-item" data-page="chats"><span>▤</span><span data-i18n="chats">Chats</span></button>
+        <button class="nav-item" data-page="library"><span>◫</span><span data-i18n="library">Library</span></button>
+        <button class="nav-item" data-page="settings"><span>⚙</span><span data-i18n="settings">Settings</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="runtime-card"><span class="status-dot" id="runtime-dot"></span><div><strong id="runtime-label">Checking Ollama…</strong><small id="runtime-detail">Local model runtime</small></div></div>
+        <button class="language-switch" id="language-toggle">فارسی / English</button>
+      </div>
+    </aside>
+    <main class="main-panel">
+      <header class="topbar"><div><span class="eyebrow">LOCAL STORYTELLING STUDIO</span><h1 id="page-title">Your stories, in one place.</h1></div><div class="top-actions"><span class="offline-pill">● LOCAL FIRST</span></div></header>
+      <section id="page-home" class="page active">
+        <section class="hero">
+          <div class="hero-copy"><span class="eyebrow violet">YOUR WORLD. YOUR CHARACTERS. YOUR STORIES.</span><h2>Every world starts<br>with a <em>story.</em></h2><p>Create a Plot, shape its characters, and continue your story with a local AI model. Your content stays on this device.</p><button class="primary-button" data-go="create">＋ Create a Plot</button></div>
+          <div class="hero-orbit"><div class="orbit-ring"></div><div class="orbit-core">LORE</div><span class="orbit-star star-one">✦</span><span class="orbit-star star-two">✧</span></div>
+        </section>
+        <div class="section-heading"><div><span class="eyebrow">YOUR COLLECTION</span><h2>Recent Plots</h2></div><button class="text-button" data-go="library">View library →</button></div>
+        <div id="plot-grid" class="plot-grid"><div class="empty-state">Loading your local library…</div></div>
+      </section>
+      <section id="page-create" class="page">
+        <div class="page-intro"><span class="eyebrow violet">PLOT CREATOR</span><h2>Build a world worth returning to.</h2><p>Start with the world premise. Character profiles, player profiles, Sourcebooks, styles, Plugins and Episodes are built out in the next Creator milestone.</p></div>
+        <form id="plot-form" class="form-card">
+          <label for="plot-title">Plot title <span>0 / 45</span></label><input id="plot-title" maxlength="45" required placeholder="e.g. The Ashen Crown">
+          <label for="plot-description">Description</label><textarea id="plot-description" rows="3" placeholder="A short introduction to this fictional world…"></textarea>
+          <label for="plot-prompt">Main Prompt <span>0 / 5,400</span></label><textarea id="plot-prompt" rows="8" maxlength="5400" placeholder="Define the world rules, premise, narrator, character behavior and roleplay boundaries…"></textarea>
+          <div class="form-footer"><span class="muted-note">Saved locally to your LORE database.</span><button class="primary-button" type="submit">Save Plot</button></div>
+          <p id="form-feedback" class="feedback" role="status"></p>
+        </form>
+      </section>
+      <section id="page-chats" class="page">
+        <div class="page-intro"><span class="eyebrow violet">STORY HISTORY</span><h2>Your conversations</h2><p>Each chat keeps its own episode, player profile and message history.</p></div>
+        <div id="chat-list" class="list-card"><div class="empty-state">No conversations yet. Create a Plot to begin.</div></div>
+      </section>
+      <section id="page-library" class="page">
+        <div class="page-intro"><span class="eyebrow violet">WORLD LIBRARY</span><h2>Your Plots</h2><p>Your reusable worlds, kept private on this device.</p></div>
+        <div id="library-grid" class="plot-grid"></div>
+      </section>
+      <section id="page-settings" class="page">
+        <div class="page-intro"><span class="eyebrow violet">LOCAL CONFIGURATION</span><h2>Settings & runtime</h2><p>LORE Chat talks to Ollama through the local backend. It never sends prompts to a cloud model.</p></div>
+        <div class="settings-grid"><div class="form-card"><h3>Ollama connection</h3><div id="ollama-details" class="muted-note">Checking local runtime…</div><button class="secondary-button" id="refresh-runtime">Refresh status</button></div><div class="form-card"><h3>Privacy</h3><p class="muted-note">The API binds to 127.0.0.1 by default. Plots, messages and memory records are stored in the local application data directory.</p><div class="privacy-line"><span>Cloud APIs</span><strong>Disabled</strong></div><div class="privacy-line"><span>Telemetry</span><strong>Disabled</strong></div></div></div>
+      </section>
+      <section id="page-chat" class="page chat-page">
+        <div class="chat-header"><button class="text-button" data-go="chats">← Chats</button><div><span class="eyebrow">ACTIVE STORY</span><h2 id="active-chat-title">New Story</h2></div><select id="chat-model" aria-label="Ollama model"><option value="">Select local model</option></select></div>
+        <div id="message-list" class="message-list"></div>
+        <div id="sourcebook-status" class="sourcebook-status"></div>
+        <form id="message-form" class="message-composer"><textarea id="message-input" rows="2" placeholder="Write what your character says or does…"></textarea><button class="primary-button" type="submit">Send ↑</button></form>
+      </section>
+      <footer class="footer"><span>LORE CHAT <b>0.1 FOUNDATION</b></span><span>Private by design · Runs locally</span></footer>
+    </main>
+  </div>
+  <script type="module" src="/assets/app.js"></script>
+</body>
+</html>
