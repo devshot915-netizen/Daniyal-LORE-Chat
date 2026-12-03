@@ -284,8 +284,10 @@ function fillSetupDropdowns() {
     (state.overview.episodes || []).map((item) =>
       '<option value="' + escapeHtml(item.id) + '">' + escapeHtml(item.title) + '</option>'
     ).join("");
-  profileSelect.value = setup.default_chat_profile_id || "";
-  episodeSelect.value = setup.default_episode_id || "";
+  profileSelect.value = setup.default_chat_profile_id || state.overview.chat_profiles?.[0]?.id || "";
+  const preferredEpisode = setup.default_episode_id ||
+    state.overview.episodes?.find((item) => item.is_default)?.id || "";
+  episodeSelect.value = preferredEpisode;
   $("#setup-characters").value = (setup.default_characters || []).join(", ");
 }
 
@@ -320,11 +322,25 @@ function renderCharacterEditor() {
     editorField("relationships", "Relationships", values.relationships) +
     editorField("instructions", "Character instructions", values.instructions) +
     editorField("notes", "Character notes", values.notes) + '</div>' +
+    '<div id="mannerism-list" class="mannerism-list">' + (item?.mannerisms || []).map((example) =>
+      '<div class="mannerism-item"><span><strong>' + escapeHtml(example.category) + '</strong><small>' +
+      escapeHtml(example.content) + '</small></span><button class="danger-button" data-delete-mannerism="' +
+      escapeHtml(example.id) + '">Remove</button></div>'
+    ).join("") + '</div>' +
     '<label>Mannerism example category</label><select id="mannerism-category"><option>Greeting</option><option>Anger</option><option>Sadness</option><option>Happiness</option><option>Embarrassment</option><option>Romantic interaction</option><option>Conflict</option><option>Ordinary conversation</option><option>Actions</option><option>Dialogue formatting</option></select>' +
     '<label>Example dialogue / actions <small>4,500 characters total per character</small></label><textarea id="mannerism-content" rows="3" placeholder="@Mira:&#10;*She gives a small nod.*&#10;Good morning."></textarea>' +
     '<div class="editor-form-actions"><button class="primary-button" id="save-character">Save Character</button>' +
     (item ? '<button class="danger-button" id="delete-character">Delete</button>' : '') + '</div>';
   $("#save-character").addEventListener("click", saveCharacter);
+  $("[data-delete-mannerism]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/characters/" + item.id + "/mannerisms/" + button.dataset.deleteMannerism, { method: "DELETE" });
+      await reloadCreator();
+      state.selectedCharacter = state.overview.characters.find((entry) => entry.id === item.id);
+      renderCreatorLists();
+      renderCharacterEditor();
+    } catch (error) { feedback(error.message); }
+  }));
   if (item) $("#delete-character").addEventListener("click", deleteCharacter);
 }
 
@@ -472,7 +488,21 @@ async function renderSourcebookEditor() {
 }
 
 async function saveSourcebook() {
-  feedback("Sourcebook metadata is read-only in this foundation; its entries remain editable.");
+  try {
+    const saved = await request("/api/sourcebooks/" + state.selectedSourcebook.id, {
+      method: "PUT",
+      body: JSON.stringify({
+        title: $("#sourcebook-editor h4").textContent,
+        description: $("#sourcebook-description").value
+      })
+    });
+    await reloadCreator();
+    state.selectedSourcebook = state.overview.sourcebooks.find((item) => item.id === saved.id);
+    await loadSourcebookEntries();
+    renderCreatorLists();
+    renderSourcebookEditor();
+    feedback("Sourcebook saved.");
+  } catch (error) { feedback(error.message); }
 }
 
 async function saveSourcebookEntry() {
@@ -679,8 +709,9 @@ async function startStory() {
   if (!state.activePlot) return;
   try {
     const setup = state.sections.setup || {};
-    const episodeId = setup.startup_behavior === "blank" ? null : setup.default_episode_id;
-    const profileId = setup.default_chat_profile_id || null;
+    const defaultEpisode = state.overview.episodes?.find((item) => item.is_default)?.id || null;
+    const episodeId = setup.startup_behavior === "blank" ? null : (setup.default_episode_id || defaultEpisode);
+    const profileId = setup.default_chat_profile_id || state.overview.chat_profiles?.[0]?.id || null;
     const chat = await request("/api/chats?plot_id=" + encodeURIComponent(state.activePlot.id), {
       method: "POST",
       body: JSON.stringify({
