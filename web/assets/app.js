@@ -891,7 +891,7 @@ async function startStory() {
       method: "POST",
       body: JSON.stringify({
         episode_id: episodeId, chat_profile_id: profileId,
-        title: state.activePlot.title, model: setup.model || ""
+        title: state.activePlot.title, model: setup.model || state.modelConfig?.primary_model || ""
       })
     });
     state.activeChat = chat;
@@ -1774,7 +1774,7 @@ async function suggestEnding() {
   button.disabled = true;
   try {
     await request("/api/chats/" + state.activeChat.id + "/endings/suggest", {
-      method: "POST", body: JSON.stringify({ model: $("#chat-model").value })
+      method: "POST", body: JSON.stringify({ model: selectedUtilityModel() })
     });
     await loadStoryEndings();
   } catch (error) { $("#plugin-runtime-status").textContent = error.message; }
