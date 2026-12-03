@@ -1860,6 +1860,69 @@ function toggleVisualNovel() {
   if (!panel.hidden) loadVisualNovel();
 }
 
+
+
+async function generateStorySuggestions(kind) {
+  if (!state.activeChat) return;
+  const button = kind === "smart_reply" ? $("#smart-replies") : $("#story-choices");
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "Thinking…";
+  $("#story-suggestions").hidden = false;
+  $("#story-suggestions").textContent = "Creating suggestions from the current scene…";
+  try {
+    const endpoint = kind === "smart_reply" ? "smart-replies" : "story-choices";
+    const payload = {
+      model: selectedUtilityModel(),
+      mode: $("#story-choice-mode").value
+    };
+    const result = await request("/api/chats/" + state.activeChat.id + "/suggestions/" + endpoint, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    renderStorySuggestions(result.suggestions || []);
+  } catch (error) {
+    $("#story-suggestions").textContent = "Could not create suggestions: " + error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
+function renderStorySuggestions(items) {
+  const panel = $("#story-suggestions");
+  if (!items.length) {
+    panel.hidden = true;
+    panel.innerHTML = "";
+    return;
+  }
+  panel.hidden = false;
+  panel.innerHTML = '<div class="suggestion-heading"><span>Suggestions · choose one to edit</span><button class="text-button" id="hide-suggestions" type="button">Hide</button></div>' +
+    '<div class="suggestion-list">' + items.map((item) =>
+      '<article class="suggestion-card"><div><strong>' + escapeHtml(item.label || (item.suggestion_type === "smart_reply" ? "Smart Reply" : "Story Choice")) +
+      '</strong><p>' + escapeHtml(item.preview || item.content) + '</p></div>' +
+      '<div class="suggestion-actions"><button type="button" data-insert-suggestion="' + escapeHtml(item.id) + '">Use in message</button>' +
+      '<button type="button" data-dismiss-suggestion="' + escapeHtml(item.id) + '">Dismiss</button></div></article>'
+    ).join("") + '</div>';
+  $("#hide-suggestions").addEventListener("click", () => { panel.hidden = true; });
+  $("[data-insert-suggestion]").forEach((button) => button.addEventListener("click", () => {
+    const item = items.find((entry) => entry.id === button.dataset.insertSuggestion);
+    if (!item) return;
+    $("#message-input").value = item.content;
+    $("#message-input").focus();
+    $("#sourcebook-status").textContent = "Suggestion inserted into the composer. Edit it before sending.";
+  }));
+  $("[data-dismiss-suggestion]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      await request("/api/suggestions/" + button.dataset.dismissSuggestion, { method: "DELETE" });
+      const remaining = items.filter((entry) => entry.id !== button.dataset.dismissSuggestion);
+      renderStorySuggestions(remaining);
+    } catch (error) {
+      $("#sourcebook-status").textContent = error.message;
+    }
+  }));
+}
+
 function bindEvents() {
   $$("[data-page]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.page)));
   $$("[data-go]").forEach((button) => button.addEventListener("click", () => showPage(button.dataset.go)));
@@ -1870,6 +1933,8 @@ function bindEvents() {
   $("#plot-form").addEventListener("submit", createPlot);
   $("#profile-form").addEventListener("submit", saveLocalProfile);
   $("#message-form").addEventListener("submit", sendMessage);
+  $("#smart-replies").addEventListener("click", () => generateStorySuggestions("smart_reply"));
+  $("#story-choices").addEventListener("click", () => generateStorySuggestions("story_choice"));
   $("#rename-chat").addEventListener("click", () => manageActiveChat("rename"));
   $("#export-chat").addEventListener("click", () => manageActiveChat("export"));
   $("#archive-chat").addEventListener("click", () => manageActiveChat("archive"));
