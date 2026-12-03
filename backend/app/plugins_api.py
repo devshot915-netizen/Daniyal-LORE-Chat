@@ -304,7 +304,7 @@ async def suggest_quest(chat_id: str, payload: dict = Body(...)):
     except (ValueError, json.JSONDecodeError) as error:
         raise HTTPException(status_code=502, detail="The utility model returned invalid quest data") from error
     if not candidate or not candidate.get("title"):
-        raise HTTPException(status_code=204, detail="No grounded quest suggestion was produced")
+        return {"suggestion": None, "message": "No grounded quest suggestion was produced"}
     candidate_id = str(uuid.uuid4())
     database.execute(
         "INSERT INTO quest_candidates(id, plot_id, chat_id, candidate_json) VALUES (?, ?, ?, ?)",
@@ -576,6 +576,7 @@ def update_diary_entry(entry_id: str, payload: dict = Body(...)):
 
 @router.get("/plots/{plot_id}/tier-list")
 def get_tier_list(plot_id: str):
+    require_plugin(plot_id, "tier_list")
     if not database.fetch_one("SELECT id FROM plots WHERE id=?", (plot_id,)):
         raise HTTPException(status_code=404, detail="Plot not found")
     row = database.fetch_one("SELECT * FROM tier_lists WHERE plot_id=?", (plot_id,))
@@ -595,6 +596,7 @@ def get_tier_list(plot_id: str):
 
 @router.put("/plots/{plot_id}/tier-list")
 def save_tier_list(plot_id: str, payload: dict = Body(...)):
+    require_plugin(plot_id, "tier_list")
     if not database.fetch_one("SELECT id FROM plots WHERE id=?", (plot_id,)):
         raise HTTPException(status_code=404, detail="Plot not found")
     levels = payload.get("levels", ["S", "A", "B", "C", "D"])
@@ -618,6 +620,7 @@ def save_tier_list(plot_id: str, payload: dict = Body(...)):
 
 @router.put("/plots/{plot_id}/tier-list/assignments/{character_id}")
 def set_tier_assignment(plot_id: str, character_id: str, payload: dict = Body(...)):
+    require_plugin(plot_id, "tier_list")
     if not database.fetch_one("SELECT id FROM characters WHERE id=? AND plot_id=?", (character_id, plot_id)):
         raise HTTPException(status_code=404, detail="Character not found in this Plot")
     tier_list = database.fetch_one("SELECT * FROM tier_lists WHERE plot_id=?", (plot_id,))
@@ -649,6 +652,7 @@ def set_tier_assignment(plot_id: str, character_id: str, payload: dict = Body(..
 
 @router.post("/plots/{plot_id}/event-cuts", status_code=201)
 def create_event_cut(plot_id: str, payload: dict = Body(...)):
+    require_plugin(plot_id, "event_cuts")
     if not database.fetch_one("SELECT id FROM plots WHERE id=?", (plot_id,)):
         raise HTTPException(status_code=404, detail="Plot not found")
     media_id = str(payload.get("media_id", ""))
@@ -669,6 +673,7 @@ def create_event_cut(plot_id: str, payload: dict = Body(...)):
 
 @router.get("/plots/{plot_id}/event-cuts")
 def list_event_cuts(plot_id: str):
+    require_plugin(plot_id, "event_cuts")
     if not database.fetch_one("SELECT id FROM plots WHERE id=?", (plot_id,)):
         raise HTTPException(status_code=404, detail="Plot not found")
     items = database.fetch_all(
@@ -685,6 +690,8 @@ def list_event_cuts(plot_id: str):
 @router.post("/event-cuts/{event_cut_id}/unlock")
 def unlock_event_cut(event_cut_id: str):
     cut = database.fetch_one("SELECT * FROM event_cuts WHERE id=?", (event_cut_id,))
+    if cut:
+        require_plugin(cut["plot_id"], "event_cuts")
     if not cut:
         raise HTTPException(status_code=404, detail="Event Cut not found")
     database.execute(
