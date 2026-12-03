@@ -32,12 +32,29 @@ Limits enforced by the API include 10 Character Profiles, 5 player Chat Profiles
 
 ### Local AI and model management
 
-- Ollama availability and local model discovery.
-- Separate Primary Story Model and Utility Model slots.
-- Persistent default context selection (4K or 8K).
-- Import an existing GGUF/GGML file into Ollama through the local API; no model weights are downloaded by LORE Chat.
+- Multiple local engines through a shared adapter: Ollama native API and OpenAI-compatible local servers such as LM Studio, Jan and llama.cpp server.
+- Provider-qualified model IDs keep models with identical names on different engines distinct.
+- Separate Primary Story Model and Utility Model slots; each slot can use a model from a different local engine.
+- Localhost-only endpoint validation. Non-loopback and cloud URLs are rejected by the backend.
+- Administrator-only engine management, GGUF import and default model-slot configuration.
+- First-run administrator password, PBKDF2-HMAC-SHA256 password hashing, expiring sessions and failed-login backoff.
+- Select a local GGUF/GGML file with the browser file picker or the native Windows file dialog. The browser uploads it to the local backend, which imports it into Ollama; no model weights are downloaded by LORE Chat.
 - Streaming story responses and message persistence.
 - Anti-repetition retry for responses that closely duplicate recent assistant output.
+
+**Useful local runtimes**
+
+- [Ollama for Windows](https://ollama.com/download/windows) — native Ollama runtime and GGUF importer.
+- [LM Studio for Windows](https://lmstudio.ai/download?os=windows) — local model manager with an OpenAI-compatible localhost API.
+- [Jan for Windows](https://jan.ai/download) — another local model manager with an OpenAI-compatible API.
+- [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) — lower-level local server and GGUF runtime.
+
+**Suggested starting models for a 4 GB NVIDIA GPU**
+
+- Qwen3-4B-Instruct-2507 Q4_K_M (about 2.5 GB): use as the main storytelling model when it is already available on the computer. [Model page](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF).
+- Qwen3-1.7B Q4_K_M (about 1.28 GB): smaller and lighter for Utility Model tasks or faster draft replies. [Direct GGUF file](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf).
+
+These are starting points, not guaranteed speed benchmarks. Actual token speed depends on CPU, GPU driver, available VRAM, context length and backend settings. Start at 4096 context and test before raising it.
 
 ### Chat and continuity
 
@@ -47,6 +64,7 @@ Limits enforced by the API include 10 Character Profiles, 5 player Chat Profiles
 - Optional AI memory extraction. Candidates remain pending until explicitly approved.
 - Rolling conversation summary, timeline events, scene-state storage and character relationship records.
 - Smart Replies and Story Choices. These are inserted into the composer for review; they are never sent automatically.
+- Character-by-character narrative rendering: assistant replies using @CharacterName: and @: are split into speaker blocks. Each registered character displays their own avatar and expandable appearance/personality/background profile while speaking.
 
 ### Optional story Plugins
 
@@ -73,8 +91,20 @@ A Plugin is gated by the configuration saved for its Plot. Optional systems do n
 
 ### Frontends
 
-- **Browser:** responsive dark interface with English/Persian direction toggle. The Creator, continuity dashboard, runtime Plugins, story suggestions and Visual Novel view are browser-first.
-- **Desktop:** native PySide6 interface for Plot creation, core Creator tabs, character and player profiles, Sourcebooks, Style, Plugin configuration, Episodes, About, Setup, local chats, model settings and GGUF import. The extended Plugin runtime and Visual Novel staging are not yet at full browser parity.
+- **Browser:** responsive dark interface with English/Persian direction toggle. The Creator, continuity dashboard, runtime Plugins, story suggestions, character speaker cards and Visual Novel view are browser-first.
+- **Desktop:** native PySide6 interface for Plot creation, core Creator tabs, character and player profiles, Sourcebooks, Style, Plugin configuration, Episodes, About, Setup, local chats, a live character roster that highlights current speakers, model settings and GGUF import. The extended Plugin runtime and Visual Novel staging are not yet at full browser parity.
+
+## Administrator panel
+
+On first launch, open **Settings** and create the administrator password. Use the private password supplied to the owner, or choose another unique password with at least 12 characters. The password is never embedded in the repository or stored as plaintext.
+
+The administrator panel controls:
+- Add/edit/test/remove local AI engine connections.
+- Choose the Primary Story Model and Utility Model.
+- Change the default context setting.
+- Choose a GGUF/GGML model file and import it into Ollama.
+
+Normal chat access and read-only local model discovery do not require administrator login. Sensitive engine-management and model-import endpoints enforce the administrator session at the backend, not just in the UI. Administrator sessions expire after 12 hours. Locking the panel invalidates the session.
 
 ## Requirements
 
