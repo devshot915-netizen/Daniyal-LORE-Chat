@@ -40,19 +40,13 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --clean --onedir --windowed
           --name LOREChat
-          --collect-all PySide6
-          --collect-all shiboken6
           --collect-all uvicorn
-          --collect-all fastapi
-          --collect-all starlette
-          --collect-all httpx
-          --collect-all multipart
           --collect-submodules backend
           --hidden-import desktop.main
           --add-data "web;web"
           lore_launcher.py
 
-      - name: Verify the bundled application starts
+      - name: Verify the bundled application starts and serves its UI
         shell: pwsh
         run: |
           if (!(Test-Path "dist/LOREChat/LOREChat.exe")) {
@@ -60,6 +54,31 @@ jobs:
           }
           if (!(Test-Path "dist/LOREChat/_internal/web/index.html")) {
             throw "The browser UI was not bundled."
+          }
+
+          $env:LORE_DATA_DIR = Join-Path $env:RUNNER_TEMP "lore-chat-build-data"
+          New-Item -ItemType Directory -Force -Path $env:LORE_DATA_DIR | Out-Null
+          $exe = (Resolve-Path "dist/LOREChat/LOREChat.exe").Path
+          $server = Start-Process -FilePath $exe -ArgumentList "--lore-backend" -PassThru -WindowStyle Hidden
+          try {
+            $healthy = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 2
+                if ($health.app -eq "LORE Chat") { $healthy = $true; break }
+              } catch {}
+              $server.Refresh()
+              if ($server.HasExited) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (!$healthy) { throw "The packaged local API failed to start." }
+
+            $page = Invoke-WebRequest -Uri "http://127.0.0.1:8000/" -TimeoutSec 10
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch "LORE Chat") {
+              throw "The packaged browser interface did not load."
+            }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }
 
       - name: Install Inno Setup
