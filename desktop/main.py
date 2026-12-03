@@ -154,6 +154,7 @@ class LoreWindow(QMainWindow):
         self.stream = None
         self.importer = None
         self.stream_start_position = 0
+        self.show_archived_chats = False
         self.setStyleSheet("""
             QWidget { background:#111016; color:#eeeaf5; font-family:'Segoe UI'; font-size:13px; }
             QWidget#sidebar { background:#15131b; border-right:1px solid #302b3a; }
@@ -492,11 +493,15 @@ class LoreWindow(QMainWindow):
         self.chat_list.itemDoubleClicked.connect(lambda item:self.open_chat(item.data(Qt.ItemDataRole.UserRole)))
         row.addWidget(self.chat_list,1)
         actions=QVBoxLayout()
-        for label,callback in [("Open",self.open_selected_chat),("Rename",self.rename_chat),("Archive",self.archive_chat),("Delete",self.delete_chat),("Refresh",self.load_chats)]:
+        for label,callback in [("Open",self.open_selected_chat),("Rename",self.rename_chat),("Archive / Restore",self.archive_chat),("Delete",self.delete_chat),("Refresh",self.load_chats)]:
             button=QPushButton(label)
             if label=="Delete":button.setObjectName("danger")
+            if label=="Archive / Restore":self.archive_button=button
             button.clicked.connect(callback)
             actions.addWidget(button)
+        self.archive_toggle=QPushButton("Show archived")
+        self.archive_toggle.clicked.connect(self.toggle_archived_chats)
+        actions.addWidget(self.archive_toggle)
         actions.addStretch()
         row.addLayout(actions)
         layout.addLayout(row,1)
@@ -959,8 +964,9 @@ class LoreWindow(QMainWindow):
     def load_chats(self):
         try:
             self.chat_list.clear()
-            for chat in call_api("/api/chats"):
-                item=QListWidgetItem(chat["title"]+" · "+chat["plot_title"])
+            for chat in call_api("/api/chats",params={"include_archived":self.show_archived_chats}):
+                suffix = " · ARCHIVED" if chat.get("archived") else ""
+                item=QListWidgetItem(chat["title"]+" · "+chat["plot_title"]+suffix)
                 item.setData(Qt.ItemDataRole.UserRole,chat["id"]);self.chat_list.addItem(item)
         except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
@@ -980,10 +986,21 @@ class LoreWindow(QMainWindow):
             try:call_api("/api/chats/"+chat_id,"PATCH",{"title":title.strip()});self.load_chats()
             except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
+    def toggle_archived_chats(self):
+        self.show_archived_chats = not self.show_archived_chats
+        self.archive_toggle.setText("Show active" if self.show_archived_chats else "Show archived")
+        self.archive_button.setText("Restore" if self.show_archived_chats else "Archive")
+        self.load_chats()
+
     def archive_chat(self):
         chat_id=self.selected_chat()
         if chat_id:
-            try:call_api("/api/chats/"+chat_id,"PATCH",{"archived":True});self.load_chats()
+            try:
+                all_chats=call_api("/api/chats",params={"include_archived":True})
+                selected=next((item for item in all_chats if item["id"]==chat_id),None)
+                if selected is None:raise RuntimeError("Conversation not found.")
+                call_api("/api/chats/"+chat_id,"PATCH",{"archived":not bool(selected.get("archived",False))})
+                self.load_chats()
             except Exception as error:QMessageBox.warning(self,"LORE Chat",str(error))
 
     def delete_chat(self):
