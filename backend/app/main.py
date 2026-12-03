@@ -56,6 +56,41 @@ def on_startup() -> None:
 
 
 
+
+
+@app.get("/api/models/config")
+def get_model_config():
+    values = {row["key"]: row["value"] for row in database.fetch_all(
+        "SELECT key, value FROM app_settings WHERE key IN ('primary_model', 'utility_model', 'default_context_length')"
+    )}
+    return {
+        "primary_model": values.get("primary_model", ""),
+        "utility_model": values.get("utility_model", ""),
+        "default_context_length": int(values.get("default_context_length", "4096")),
+    }
+
+
+@app.put("/api/models/config")
+def save_model_config(payload: dict = Body(...)):
+    primary = str(payload.get("primary_model", "")).strip()
+    utility = str(payload.get("utility_model", "")).strip()
+    context = int(payload.get("default_context_length", 4096))
+    if context not in (4096, 8192):
+        raise HTTPException(status_code=422, detail="Default context must be 4096 or 8192 tokens")
+    with database.connect() as connection:
+        connection.executemany(
+            """INSERT INTO app_settings(key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+            [
+                ("primary_model", primary),
+                ("utility_model", utility),
+                ("default_context_length", str(context)),
+            ],
+        )
+        connection.commit()
+    return get_model_config()
+
+
 @app.get("/api/profile")
 def get_local_profile():
     values = {row["key"]: row["value"] for row in database.fetch_all(
