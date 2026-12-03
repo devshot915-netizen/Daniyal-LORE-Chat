@@ -883,7 +883,9 @@ class LoreWindow(QMainWindow):
         if not model:return QMessageBox.warning(self,"LORE Chat","Select a local model.")
         self.chat_input.clear()
         self.chat_log.appendPlainText(f"\n\n[USER]\n{text}\n\n[LORE]\n")
-        self.stream_start_position = len(self.chat_log.toPlainText())
+        end_cursor = self.chat_log.textCursor()
+        end_cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.stream_start_position = end_cursor.position()
         self._start_stream(text,model,False)
 
     def _start_stream(self,text,model,regenerate):
@@ -898,7 +900,7 @@ class LoreWindow(QMainWindow):
 
     def clear_stream_draft(self):
         cursor = self.chat_log.textCursor()
-        cursor.setPosition(min(self.stream_start_position, len(self.chat_log.toPlainText())))
+        cursor.setPosition(self.stream_start_position)
         cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
         self.chat_log.setTextCursor(cursor)
@@ -919,7 +921,9 @@ class LoreWindow(QMainWindow):
         if not model:return QMessageBox.warning(self,"LORE Chat","Choose a model first.")
         self.load_messages(exclude_latest_assistant=True)
         self.chat_log.appendPlainText("\n\n[LORE]\n")
-        self.stream_start_position = len(self.chat_log.toPlainText())
+        end_cursor = self.chat_log.textCursor()
+        end_cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.stream_start_position = end_cursor.position()
         self._start_stream(None,model,True)
 
     def stop_generation(self):
